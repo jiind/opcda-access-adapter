@@ -17,11 +17,10 @@ func expectResponseLimitFault(err error, handle uint32) error {
 }
 
 func (c *client) validateSessionResponseLimit(token opcua.ChannelSecurityToken, endpointURL string, unrestricted opcua.NodeID, items []opcua.NodeID) error {
-	index := slices.IndexFunc(items, func(node opcua.NodeID) bool { return node.StringID == "Test/Int32" })
-	if index < 0 {
+	target := opcua.ItemNodeID("Test/Int32")
+	if !slices.ContainsFunc(items, target.Equal) {
 		return fmt.Errorf("the fixture did not expose the Int32 item")
 	}
-	target := items[index]
 	// Send enough failing requests to fill the default session registry if
 	// an unsent session leaks. Each still fits the socket's Hello limit.
 	const refusedCreations = 8

@@ -761,6 +761,10 @@ function Install-GuidedServiceAfterBindFailure {
     )
 
     $address = "127.0.0.1:$Port"
+    $bindPrefix = [regex]::Escape("could not bind the $Frontend TCP listener at $address")
+    $sourceHint = [regex]::Escape("Check the Windows Application Event Log (source $ServiceName).")
+    $bindDiagnostic = "(?s)$bindPrefix.*win32=(10013|10048) service=0.*$sourceHint"
+    $install = @('service', 'install', '--config', $ConfigPath, '--name', $ServiceName)
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
     $listener.ExclusiveAddressUse = $true
     try {
@@ -772,12 +776,14 @@ function Install-GuidedServiceAfterBindFailure {
             StandardInputText = $Answers
             TimeoutSeconds = 60
             ExpectedExitCode = 1
-            ExpectedErrorPattern = 'wait for Windows Service startup|start Windows Service'
+            ExpectedErrorPattern = $bindDiagnostic
         }
         Invoke-NativeProcess @expectedFailure
         Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
         Assert-True (Test-Path -LiteralPath $ConfigPath -PathType Leaf) 'failed startup discarded the saved configuration'
         $configHash = (Get-FileHash -LiteralPath $ConfigPath -Algorithm SHA256).Hash
+        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList $install -TimeoutSeconds 60 -ExpectedExitCode 1 -ExpectedErrorPattern $bindDiagnostic
+        Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
     }
     finally {
         $listener.Stop()
@@ -788,16 +794,15 @@ function Install-GuidedServiceAfterBindFailure {
         $failureEvents = @(Get-ApplicationProviderEvents -ProviderName $ServiceName -AfterRecordID $failedCheckpoint | Where-Object {
             $_.Level -eq 2 -and $_.Properties.Count -gt 0 -and $_.Properties[0].Value -like "start adapter: listen on ${address}: *"
         })
-        if ($failureEvents.Count -gt 0) { break }
+        if ($failureEvents.Count -ge 2) { break }
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)
-    Assert-True ($failureEvents.Count -gt 0) 'failed startup did not preserve the bind error in the Application Event Log'
+    Assert-True ($failureEvents.Count -ge 2) 'both failed starts must preserve the bind error in the Application Event Log'
 
     if ($Frontend -eq 'http') {
         Test-ServiceEventSourceCollision -ServiceName "${ServiceName}Log" -ConfigPath $ConfigPath
     }
     $eventCheckpoint = Get-ApplicationLogRecordID
-    $install = @('service', 'install', '--config', $ConfigPath, '--name', $ServiceName)
     Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList $install -TimeoutSeconds 60
     $first = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
     Assert-True ($null -ne $first -and $first.State -ceq 'Running' -and $first.ProcessId -gt 0) 'retried service did not enter Running'
@@ -807,7 +812,7 @@ function Install-GuidedServiceAfterBindFailure {
         $after.PathName -ceq $first.PathName -and $after.StartName -ceq $first.StartName -and
         $after.StartMode -ceq $first.StartMode) 'duplicate install changed the running service'
     Assert-True ((Get-FileHash -LiteralPath $ConfigPath -Algorithm SHA256).Hash -ceq $configHash) 'service install changed the saved configuration'
-    Write-Host "SERVICE_STARTUP_ROLLBACK_PASS arch=$AdapterArch frontend=$Frontend listenerConflict=true errorRecord=true registrationCleaned=true sameConfigRetry=true duplicateRefused=true"
+    Write-Host "SERVICE_STARTUP_ROLLBACK_PASS arch=$AdapterArch frontend=$Frontend listenerConflict=true guidedDiagnostic=true installDiagnostic=true errorRecord=true registrationCleaned=true sameConfigRetry=true duplicateRefused=true"
     return $eventCheckpoint
 }
 

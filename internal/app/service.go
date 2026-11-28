@@ -137,14 +137,12 @@ func (s *Service) Start() error {
 	if s.terminal {
 		return errors.New("service cannot be restarted after shutdown or startup failure")
 	}
-	listenAddress := s.config.HTTPListenAddress
+	listenAddress := s.config.ListenAddress()
 	maximumConnections := s.config.MaxHTTPConnections
 	switch s.config.Frontend {
 	case FrontendGRPC:
-		listenAddress = s.config.GRPCListenAddress
 		maximumConnections = s.config.MaxGRPCConnections
 	case FrontendOPCUA:
-		listenAddress = s.config.OPCUAListenAddress
 		// The UA listener enforces its own connection bound, so the shared
 		// bounded listener is given the same ceiling rather than a tighter one
 		// that would silently override it.

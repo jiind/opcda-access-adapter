@@ -56,6 +56,20 @@ const (
 	FrontendMCP   FrontendType = "mcp"
 )
 
+// ListenAddress returns the configured address for the selected network frontend.
+func (config *Config) ListenAddress() string {
+	switch config.Frontend {
+	case FrontendHTTP:
+		return config.HTTPListenAddress
+	case FrontendGRPC:
+		return config.GRPCListenAddress
+	case FrontendOPCUA:
+		return config.OPCUAListenAddress
+	default:
+		return ""
+	}
+}
+
 const (
 	maximumInflightHTTPBodyBytes    = uint64(256 << 20)
 	maximumInflightHeaderBytes      = uint64(64 << 20)

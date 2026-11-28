@@ -1664,8 +1664,6 @@ func (s *SubscriptionService) Publish(ctx context.Context, sessionToken string, 
 		}
 		select {
 		case <-ctx.Done():
-			// The connection is gone or the server is stopping. Nothing is
-			// sent, which is what a client that has disconnected expects.
 			return PublishResponse{}, ctx.Err()
 		case <-ticker.C:
 		}
@@ -1768,6 +1766,9 @@ func (s *SubscriptionService) publishPollInterval(sessionToken string) time.Dura
 func (s *SubscriptionService) tryPublish(ctx context.Context, sessionToken string, request PublishRequest, acknowledgements []StatusCode, now time.Time) (PublishResponse, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return PublishResponse{}, false, err
+	}
 
 	// A Publish request is outstanding for this session, so it is available to
 	// every subscription the session owns -- none of them is starving, whichever
@@ -1793,6 +1794,14 @@ func (s *SubscriptionService) tryPublish(ctx context.Context, sessionToken strin
 	}
 	if subscription == nil {
 		return PublishResponse{}, false, nil
+	}
+	// The request may expire while collecting. Leave the values for another
+	// request when this one can no longer deliver them.
+	if err := ctx.Err(); err != nil {
+		return PublishResponse{}, false, err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return PublishResponse{}, false, context.DeadlineExceeded
 	}
 	notifications, more := s.takeNotifications(subscription, now)
 	message := s.buildMessage(subscription, notifications, now)

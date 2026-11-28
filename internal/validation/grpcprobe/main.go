@@ -12,6 +12,7 @@ import (
 
 	opcdav1 "github.com/jiind/opcda-access-adapter/api/opcda/v1"
 	"github.com/jiind/opcda-access-adapter/internal/opcda"
+	"github.com/jiind/opcda-access-adapter/internal/validation/fixture"
 	grpcgo "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -26,11 +27,13 @@ func main() {
 	expectedCLSID := flag.String("expected-clsid", "", "exact configured source CLSID")
 	writeEnabled := flag.Bool("write-enabled", false, "expect and exercise enabled typed Write")
 	reconnectSignals := flag.String("reconnect-signals", "", "controller directory for a real DA fixture outage")
+	optionalInterfaces := flag.String("optional-interfaces", "", "fixture profile: no-browse-properties or no-callbacks")
 	timeout := flag.Duration("timeout", time.Minute, "bounded scenario deadline")
 	flag.Parse()
+	profile := fixture.OptionalInterfaceProfile(*optionalInterfaces)
 	if flag.NArg() != 0 || *expectedCLSID == "" || *timeout <= 0 || *timeout > maximumProbeTimeout ||
-		(*reconnectSignals != "" && !*writeEnabled) {
-		fmt.Fprintln(os.Stderr, "usage: grpcprobe -address HOST:PORT -expected-clsid CLSID [-write-enabled] [-reconnect-signals DIR] [-timeout DURATION]")
+		(*reconnectSignals != "" && !*writeEnabled) || (profile != "" && (!profile.Valid() || !*writeEnabled || *reconnectSignals != "")) {
+		fmt.Fprintln(os.Stderr, "usage: grpcprobe -address HOST:PORT -expected-clsid CLSID [-write-enabled] [-reconnect-signals DIR] [-optional-interfaces PROFILE] [-timeout DURATION]")
 		os.Exit(2)
 	}
 
@@ -46,6 +49,12 @@ func main() {
 	}
 	defer connection.Close()
 	client := opcdav1.NewOPCDAAccessClient(connection)
+	if profile != "" {
+		if err := validateOptionalInterfaces(ctx, client, *expectedCLSID, profile); err != nil {
+			fail("validate gRPC optional DA interfaces", err)
+		}
+		return
+	}
 	properties, err := validateScenario(ctx, client, *expectedCLSID, *writeEnabled)
 	if err != nil {
 		fail("validate gRPC DA scenario", err)

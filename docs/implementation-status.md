@@ -65,6 +65,11 @@ and refreshes it when a later Read or notification reports a change.
 run links, resource deltas, and scenario limits. It remains the authority for
 executed compatibility claims.
 
+The Windows fixture exercises Browse and properties without the callback
+connection point. A separate fixture run retains callbacks while omitting the
+Browse and item-property interfaces. Both profiles exercise exact ItemID
+Read and typed Write.
+
 The [current Windows execution record](validation/compatibility.md#current-windows-execution-record)
 covers the baseline Graybox laptop and both OPC Foundation fixture jobs,
 as well as the later Graybox rerun. The instrumented Graybox run reproduced

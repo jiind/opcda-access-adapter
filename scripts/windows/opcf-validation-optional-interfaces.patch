@@ -1,0 +1,52 @@
+diff --git a/Source/Test/TestServer/COpcTestServer.h b/Source/Test/TestServer/COpcTestServer.h
+--- a/Source/Test/TestServer/COpcTestServer.h
++++ b/Source/Test/TestServer/COpcTestServer.h
+@@ -37,1 +37,2 @@
+-#include "COpcDaServer.h"
++#include "COpcDaServer.h"
++#include "OpcValidationProfile.h"
+@@ -56,1 +57,3 @@
+-        OPC_INTERFACE_ENTRY(IOPCBrowseServerAddressSpace)
++        if ((iid == __uuidof(IOPCBrowseServerAddressSpace) || iid == __uuidof(IOPCItemProperties)) &&
++            OpcValidationProfile() == ValidationNoBrowseProperties) return E_NOINTERFACE;
++        OPC_INTERFACE_ENTRY(IOPCBrowseServerAddressSpace)
+diff --git a/Source/Shared/SampleServerClasses/COpcDaGroup.cpp b/Source/Shared/SampleServerClasses/COpcDaGroup.cpp
+--- a/Source/Shared/SampleServerClasses/COpcDaGroup.cpp
++++ b/Source/Shared/SampleServerClasses/COpcDaGroup.cpp
+@@ -34,1 +34,2 @@
+-#include "COpcDaEnumItem.h"
++#include "COpcDaEnumItem.h"
++#include "OpcValidationProfile.h"
+@@ -53,1 +54,1 @@
+-    RegisterInterface(IID_IOPCDataCallback);
++    if (OpcValidationProfile() != ValidationNoCallbacks) RegisterInterface(IID_IOPCDataCallback);
+@@ -84,1 +85,1 @@
+-    UnregisterInterface(IID_IOPCDataCallback);
++    if (OpcValidationProfile() != ValidationNoCallbacks) UnregisterInterface(IID_IOPCDataCallback);
+diff --git a/Source/Shared/OpcUtilityClasses/OpcValidationProfile.h b/Source/Shared/OpcUtilityClasses/OpcValidationProfile.h
+new file mode 100644
+--- /dev/null
++++ b/Source/Shared/OpcUtilityClasses/OpcValidationProfile.h
+@@ -0,0 +1,22 @@
++#pragma once
++
++#include <windows.h>
++#include <wchar.h>
++
++enum { ValidationNoBrowseProperties = 1, ValidationNoCallbacks = 2 };
++
++// Cache the fixture profile for the lifetime of this server process.
++inline UINT OpcValidationProfile()
++{
++    static const UINT profile = []() {
++        WCHAR path[MAX_PATH];
++        const DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
++        if (length == 0 || length >= MAX_PATH) return 0u;
++        WCHAR* filename = wcsrchr(path, L'\\');
++        if (filename == NULL) return 0u;
++        ++filename;
++        if (wcscpy_s(filename, MAX_PATH - (filename - path), L"OpcTestServer.validation.ini") != 0) return 0u;
++        return GetPrivateProfileIntW(L"Validation", L"Profile", 0, path);
++    }();
++    return profile;
++}

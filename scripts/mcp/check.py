@@ -269,7 +269,82 @@ def check_fixture_reconnect(client, signals):
     print("MCP_REAL_DA_RECONNECT_PASS sameSession=true invalidated=true replay=false explicitResubscribe=true active=0 valuesLogged=false")
 
 
-def scenario(executable, clsid, real_da, write_enabled, reconnect_signals=None):
+def check_optional_interfaces(client, state, profile, write_enabled):
+    discovery = "unsupported" if profile == "no-browse-properties" else "supported"
+    callbacks = profile != "no-callbacks"
+    capabilities = state["capabilities"]
+    assert capabilities["browse"] == capabilities["properties"] == discovery, "wrong DA discovery capabilities"
+    assert capabilities["read"] and capabilities["write"] and capabilities["subscribe"] == callbacks, "wrong DA operation capabilities"
+
+    item_id = "Test/Float"
+    items = {"items": [{"itemId": item_id}]}
+    browse = client.tool("da_browse", {"path": ["Test"]}, error=discovery == "unsupported")
+    available = client.tool("da_available_item_properties", {"itemId": item_id}, error=discovery == "unsupported")
+    properties = client.tool("da_item_properties", {"itemId": item_id, "propertyIds": [5]}, error=discovery == "unsupported")
+    if discovery == "unsupported":
+        assert browse["error"]["code"] == "BROWSE_UNSUPPORTED", "Browse did not report the absent interface"
+        assert available["error"]["code"] == properties["error"]["code"] == "PROPERTIES_UNSUPPORTED", "properties did not report the absent interface"
+    else:
+        assert any(entry.get("itemId") == item_id for entry in browse["entries"]), "Browse omitted the known item"
+        assert any(prop["propertyId"] == 5 for prop in available["properties"]), "property discovery omitted access rights"
+        assert len(properties["results"]) == 1 and properties["results"][0]["ok"], "property Read failed"
+
+    def read_value():
+        rows = client.tool("da_read", items)["results"]
+        assert len(rows) == 1 and rows[0]["ok"] and rows[0]["itemId"] == item_id, "known ItemID Read failed"
+        assert rows[0]["canonicalDataType"]["name"] == "VT_R4", "known ItemID Read changed type"
+        return rows[0]["value"]
+
+    def write_value(value):
+        rows = client.tool("da_write", {"items": [{
+            "itemId": item_id, "dataType": "VT_R4", "valueEncoding": "json", "value": value,
+        }]})["results"]
+        assert len(rows) == 1 and rows[0]["ok"], "known ItemID Write failed"
+
+    original = read_value()
+    group = client.tool("da_subscribe", {**items, "requestedUpdateRateMs": 250}, error=not callbacks)
+    if callbacks:
+        handle = group["subscriptionId"]
+
+        def await_value(expected):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                rows = client.tool("da_subscription_next", {"subscriptionId": handle, "waitMs": 500})["results"]
+                assert len(rows) <= 1, "one monitored item returned multiple samples"
+                if rows:
+                    row = rows[0]
+                    assert row["ok"] and row["itemId"] == item_id and row["dataType"]["name"] == "VT_R4", "callback changed the item or type"
+                    if row["value"] == expected:
+                        return
+            raise AssertionError("known ItemID did not receive the expected callback")
+
+        try:
+            assert group["activeItemCount"] == 1, "known ItemID was not activated"
+            await_value(original)
+            if write_enabled:
+                changed = 1.25 if original != 1.25 else 2.25
+                try:
+                    write_value(changed)
+                    await_value(changed)
+                finally:
+                    write_value(original)
+                await_value(original)
+        finally:
+            client.tool("da_unsubscribe", {"subscriptionId": handle})
+    else:
+        assert group["error"]["code"] == "SUBSCRIBE_UNSUPPORTED", "Subscribe did not report the absent connection point"
+        if write_enabled:
+            write_value(original)
+
+    assert read_value() == original, "known ItemID did not read back the original value"
+    final = client.tool("da_status", {})
+    assert final["runtimeState"] == "connected" and final["runtime"]["subscriptionCount"] == 0, "optional-interface probe lost the source or leaked a group"
+    assert final["source"]["connectionGeneration"] == state["source"]["connectionGeneration"], "connection generation changed"
+    print(f"MCP_REAL_DA_OPTIONAL_INTERFACES_PASS profile={profile} read=true write={str(write_enabled).lower()} "
+          f"callbacks={str(callbacks).lower()} valuesLogged=false")
+
+
+def scenario(executable, clsid, real_da, write_enabled, reconnect_signals=None, optional_interfaces=None):
     """실행 파일의 초기화·도구·DA 경로·EOF를 실제 stdio로 검증한다."""
     # 1. 환경변수와 합쳐지지 않는 명시적 단일 소스 설정을 만든다.
     with tempfile.TemporaryDirectory(prefix="opcda-mcp-") as directory:
@@ -294,7 +369,10 @@ def scenario(executable, clsid, real_da, write_enabled, reconnect_signals=None):
                 return
 
             # 2. 원본 연결을 기다린 뒤 Browse·부분 Read·속성·DA 구독을 검증한다.
-            wait_for_status(client, lambda status: status["runtimeState"] == "connected", "DA source did not connect")
+            state = wait_for_status(client, lambda status: status["runtimeState"] == "connected", "DA source did not connect")
+            if optional_interfaces is not None:
+                check_optional_interfaces(client, state, optional_interfaces, write_enabled)
+                return
             root = client.tool("da_browse", {})
             assert any(entry["name"] == "Test" for entry in root["entries"]), "fixture branch missing"
             nested = client.tool("da_browse", {"path": ["Test"]})
@@ -344,14 +422,19 @@ def main():
     parser.add_argument("--clsid", default="{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}")
     parser.add_argument("--real-da", action="store_true")
     parser.add_argument("--reconnect-signals", type=pathlib.Path)
+    parser.add_argument("--optional-interfaces", choices=("no-browse-properties", "no-callbacks"))
     arguments = parser.parse_args()
     if arguments.reconnect_signals is not None and (
         not arguments.real_da or not arguments.reconnect_signals.is_dir()
     ):
         parser.error("--reconnect-signals requires --real-da and a controller directory")
-    scenario(arguments.adapter.resolve(), arguments.clsid, arguments.real_da, False)
+    if arguments.optional_interfaces and (not arguments.real_da or arguments.reconnect_signals is not None):
+        parser.error("--optional-interfaces requires --real-da and its own fixture run")
+    scenario(arguments.adapter.resolve(), arguments.clsid, arguments.real_da, False,
+             optional_interfaces=arguments.optional_interfaces)
     if arguments.real_da:
-        scenario(arguments.adapter.resolve(), arguments.clsid, True, True, arguments.reconnect_signals)
+        scenario(arguments.adapter.resolve(), arguments.clsid, True, True, arguments.reconnect_signals,
+                 arguments.optional_interfaces)
     print("MCP_STDIO_PASS tools=9 source=explicit stdout=protocol-only valuesLogged=false realDA=" + str(arguments.real_da).lower())
 
 

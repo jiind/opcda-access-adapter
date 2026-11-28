@@ -51,8 +51,10 @@ The OPC UA frontend enforces `CreateSession.MaxResponseMessageSize` per
 session, including after reactivation. An oversized body returns
 `Bad_ResponseTooLarge` as a ServiceFault. A refused CreateSession frees its
 slot, oversized Browse replies preserve continuation points, and Write checks
-the fixed result size before calling DA.
-[OPC UA protocol](frontend/opcua/protocol.md#session-response-body-size)
+the fixed result size before calling DA. The pinned DA fixture passed
+repeated CreateSession refusals, a reduced Read on the same session, and a
+large Read on another session on one SecureChannel on 386 and amd64.
+[Windows result](validation/compatibility.md#opc-ua-session-response-body-limit)
 
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower
 bounds for arrays. Array Write accepts the Read value object with a matching

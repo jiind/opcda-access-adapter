@@ -16,6 +16,7 @@
 | HTTP and gRPC Windows Service automatic port selection | [Assigned port result](#windows-service-automatic-port-assignment) |
 | OPC UA advertised endpoint validation | [Endpoint URL result](#opc-ua-advertised-endpoint-url-validation) |
 | OPC UA Hello resource validation | [Connection result](#opc-ua-hello-endpoint-resource-validation) |
+| OPC UA session response limit | [Session response result](#opc-ua-session-response-body-limit) |
 | Two OPC UA MonitoredItems for the same DA ItemID | [Shared ItemID result](#opc-ua-subscription-result) |
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
@@ -35,8 +36,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #273 head `806cdef60cd3cf86df1512d5202b04cdc358b312`, checked out as PR merge `d8379bdd2df110f0ae0dc37fd69e6187b4700b82`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontends, DA outages and explicit resubscription, array shapes, optional DA interface cases, service rollback, automatic port assignment, and OPC UA endpoint publication and Hello resource checks. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46183191221/job/141097183252), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46183191221/job/141097183164) |
-| PR #273 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46183191177) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #274 head `9a54f2cfe0e5ca89c1f993bc5592c203ec8a11ce`, checked out as PR merge `5291626059871794d635db5c37b3aee32b44e9cc`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed non-destructive HTTP, gRPC, OPC UA, and MCP checks, including DA recovery, explicit resubscription, array shapes, optional DA interfaces, service rollback, automatic port assignment, and the new OPC UA session response limit scenario. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46184731686/job/141101970919), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46184731686/job/141101970715) |
+| PR #274 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46184731372) |
 
 ### Graybox on the Windows laptop
 
@@ -706,6 +707,30 @@ received ACK, kept the configured URL in the discovery response, opened and
 activated a session, and read eight DA fixture items. Both jobs emitted
 `OPCUA_HELLO_RESOURCE_PASS`. Local tests also covered both root forms,
 case-sensitive paths, and percent-encoded delimiters.
+
+### OPC UA session response body limit
+
+On 2026-11-29 KST, PR #274 head
+`9a54f2cfe0e5ca89c1f993bc5592c203ec8a11ce` passed on Windows Server 2025
+with the OPC Foundation DA 2.05a fixture on 386 and amd64.
+[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46184731686/job/141101970919),
+[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46184731686/job/141101970715)
+
+| Service request | Observed result on both architectures |
+|---|---|
+| Eight `CreateSession` requests limited to 128 bytes | Each returned `Bad_ResponseTooLarge` as a ServiceFault and echoed the request handle. The same SecureChannel then created and activated a session limited to 1,024 bytes. |
+| Device Read of 100 `Test/Int32` entries on the bounded session | `Bad_ResponseTooLarge` ServiceFault with the original handle. |
+| Device Read of one `Test/Int32` entry on the same session | One `Good` timestamped `Int32` result. |
+| Device Read of 100 entries on the session with no body limit, on the same SecureChannel | All 100 `Good` timestamped `Int32` results. |
+
+Both jobs emitted `OPCUA_SESSION_RESPONSE_LIMIT_PASS` with
+`valuesLogged=false` and ended with `destructive=False`. The Go regression
+tests also verified the exact byte boundary, reactivation on a fresh
+SecureChannel, continuation point rollback for Browse and BrowseNext,
+Write and monitor creation refusal before a DA call, and Publish and
+Republish faults followed by another successful Publish. The Browse
+regression gave successive requests the same clock tick to verify that an
+older point is still eligible for replacement.
 
 ### OPC UA subscription result
 

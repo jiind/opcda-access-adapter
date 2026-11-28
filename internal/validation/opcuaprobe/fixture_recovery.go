@@ -47,11 +47,12 @@ func (c *client) validateFixtureRecovery(ctx context.Context, token opcua.Channe
 	if created[0].MonitoredItemID == created[1].MonitoredItemID {
 		return fmt.Errorf("the pre-outage monitors shared an ID")
 	}
-	initial, more, err := c.recoveryNotification(ctx, token, session, id)
+	firstPublish, err := c.awaitSingleNotification(ctx, token, session, id)
 	if err != nil {
 		return err
 	}
-	if !more || initial.Value.Status.IsBad() || initial.Value.Value.Value != original ||
+	initial := firstPublish.NotificationMessage.Notifications[0]
+	if !firstPublish.MoreNotifications || initial.Value.Status.IsBad() || initial.Value.Value.Value != original ||
 		(initial.ClientHandle != first && initial.ClientHandle != second) {
 		return fmt.Errorf("initial Publish did not leave one usable notification pending")
 	}
@@ -72,17 +73,18 @@ func (c *client) validateFixtureRecovery(ctx context.Context, token opcua.Channe
 	}
 	remaining := map[uint32]bool{first: true, second: true}
 	for len(remaining) > 0 {
-		notification, more, err := c.recoveryNotification(ctx, token, session, id)
+		response, err := c.awaitSingleNotification(ctx, token, session, id)
 		if err != nil {
 			return err
 		}
+		notification := response.NotificationMessage.Notifications[0]
 		value := notification.Value
 		if !remaining[notification.ClientHandle] || value.Status != opcua.StatusBadNotConnected ||
 			!value.Value.IsNull() || !value.SourceTimestamp.IsZero() || value.ServerTimestamp.IsZero() {
 			return fmt.Errorf("outage Publish returned an unexpected handle, status, or timestamp")
 		}
 		delete(remaining, notification.ClientHandle)
-		if more != (len(remaining) != 0) {
+		if response.MoreNotifications != (len(remaining) != 0) {
 			return fmt.Errorf("outage Publish reported an incorrect remaining notification count")
 		}
 	}
@@ -139,21 +141,21 @@ func (c *client) validateFixtureRecovery(ctx context.Context, token opcua.Channe
 	return nil
 }
 
-func (c *client) recoveryNotification(ctx context.Context, token opcua.ChannelSecurityToken, session opcua.NodeID, id uint32) (opcua.MonitoredItemNotification, bool, error) {
+func (c *client) awaitSingleNotification(ctx context.Context, token opcua.ChannelSecurityToken, session opcua.NodeID, id uint32) (opcua.PublishResponse, error) {
 	for ctx.Err() == nil {
 		response, err := c.publish(token, session)
 		if err != nil {
-			return opcua.MonitoredItemNotification{}, false, err
+			return opcua.PublishResponse{}, err
 		}
 		notifications := response.NotificationMessage.Notifications
 		if response.SubscriptionID != id || len(notifications) > 1 || (response.MoreNotifications && len(notifications) == 0) {
-			return opcua.MonitoredItemNotification{}, false, fmt.Errorf("Publish did not honor the recovery subscription or its notification limit")
+			return opcua.PublishResponse{}, fmt.Errorf("Publish did not honor the expected subscription or its one-notification limit")
 		}
 		if len(notifications) == 1 {
-			return notifications[0], response.MoreNotifications, nil
+			return response, nil
 		}
 	}
-	return opcua.MonitoredItemNotification{}, false, ctx.Err()
+	return opcua.PublishResponse{}, ctx.Err()
 }
 
 func (c *client) waitRecoveredRead(ctx context.Context, token opcua.ChannelSecurityToken, session, target opcua.NodeID) (opcua.DataValue, error) {

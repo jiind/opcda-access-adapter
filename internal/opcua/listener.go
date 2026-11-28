@@ -1488,17 +1488,12 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 	// Service request" within the timeout; a request the server is still
 	// holding is one the client did issue, so the idle clock must not run
 	// against it. The clock restarts when the request is answered.
-	releaseRequest, live := l.sessions.BeginRequest(request.Header.AuthenticationToken)
+	sessionEnded, releaseRequest, live := l.sessions.BeginRequest(request.Header.AuthenticationToken)
 	if !live {
 		state.publishing.Add(-1)
 		return l.writeServiceFault(conn, state, parts, request.Header.RequestHandle,
 			uacpError(StatusBadSessionIDInvalid, "the session is not known"))
 	}
-	// The same clause aborts outstanding requests when a session is
-	// terminated, so a Publish held for a session that ends is answered with
-	// Bad_SessionClosed rather than waiting on a session that is gone.
-	sessionEnded, _ := l.sessions.Ended(request.Header.AuthenticationToken)
-
 	l.active.Add(1)
 	go func() {
 		defer l.active.Done()
@@ -1537,16 +1532,16 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		}()
 
 		response, publishErr := l.subs.Publish(ctx, session.Key(), request, now)
+		select {
+		case <-state.done:
+			return
+		case <-sessionEnded:
+			publishErr = uacpError(StatusBadSessionClosed, "the session was terminated")
+		default:
+		}
 		if publishErr != nil {
-			select {
-			case <-state.done:
-				return
-			case <-sessionEnded:
-				publishErr = uacpError(StatusBadSessionClosed, "the session was terminated")
-			default:
-				if errors.Is(publishErr, context.DeadlineExceeded) {
-					publishErr = uacpError(StatusBadTimeout, "the Publish request expired")
-				}
+			if errors.Is(publishErr, context.DeadlineExceeded) {
+				publishErr = uacpError(StatusBadTimeout, "the Publish request expired")
 			}
 			terminalCause = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, publishErr)
 			return

@@ -148,8 +148,10 @@ An oversized session response returns a `Bad_ResponseTooLarge` ServiceFault
 with the original request handle. The client can continue on the same channel
 and retry a smaller Read or BrowseNext. A refused CreateSession releases its
 session slot, and an oversized Browse or BrowseNext preserves existing
-continuation points. Write and fixed-size monitored item and subscription
-operations check whether their result bodies fit before changing state.
+continuation points. Browse tracks point age by insertion order so requests
+sharing a clock tick can still replace older points. Write and fixed-size
+monitored item and subscription operations check whether their result bodies
+fit before changing state.
 An oversized Publish faults and Republish is subject to the same session limit.
 [Publish](https://reference.opcfoundation.org/specs/OPC-10000-4/5.14.5.1)
 

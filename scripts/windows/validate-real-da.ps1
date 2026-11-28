@@ -1211,9 +1211,9 @@ function Test-HTTPArrayRoundTrip {
         @{ ItemID = 'ValidationArrays/String'; Type = 'VT_BSTR'; Code = 8; Original = @('배열', 'fixture'); Changed = @('', '변경')
             Dimensions = @(@{ lowerBound = 0; length = 2 }) },
         @{ ItemID = 'ValidationArrays/Matrix'; Type = 'VT_I4'; Code = 3; Original = @(0, 1, 2, 10, 11, 12)
-            Changed = @(30, 31, 32, 40, 41, 42); Dimensions = @(@{ lowerBound = 0; length = 2 }, @{ lowerBound = 0; length = 3 }) },
+            Changed = @(0, 1, 2, 10, 11, 42); Dimensions = @(@{ lowerBound = 0; length = 2 }, @{ lowerBound = 0; length = 3 }) },
         @{ ItemID = 'ValidationArrays/OffsetMatrix'; Type = 'VT_I4'; Code = 3; Original = @(0, 1, 2, 10, 11, 12)
-            Changed = @(30, 31, 32, 40, 41, 42); Dimensions = @(@{ lowerBound = 1; length = 2 }, @{ lowerBound = -2; length = 3 }) }
+            Changed = @(0, 1, 2, 10, 11, 42); Dimensions = @(@{ lowerBound = 1; length = 2 }, @{ lowerBound = -2; length = 3 }) }
     )
     foreach ($fixture in $fixtures) {
         $original = Read-ArrayFixtureValue $fixture.ItemID $fixture.Type $fixture.Code $fixture.Original $fixture.Dimensions

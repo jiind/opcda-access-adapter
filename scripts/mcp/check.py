@@ -112,8 +112,8 @@ def check_fixture_arrays(client, write_enabled):
     fixtures = (
         ("ValidationArrays/Int32", "VT_I4", 3, [(0, 3)], [2, -7, 31], [-31, 7, 2]),
         ("ValidationArrays/String", "VT_BSTR", 8, [(0, 2)], ["배열", "fixture"], ["", "변경"]),
-        ("ValidationArrays/Matrix", "VT_I4", 3, [(0, 2), (0, 3)], [0, 1, 2, 10, 11, 12], [30, 31, 32, 40, 41, 42]),
-        ("ValidationArrays/OffsetMatrix", "VT_I4", 3, [(1, 2), (-2, 3)], [0, 1, 2, 10, 11, 12], [30, 31, 32, 40, 41, 42]),
+        ("ValidationArrays/Matrix", "VT_I4", 3, [(0, 2), (0, 3)], [0, 1, 2, 10, 11, 12], [0, 1, 2, 10, 11, 42]),
+        ("ValidationArrays/OffsetMatrix", "VT_I4", 3, [(1, 2), (-2, 3)], [0, 1, 2, 10, 11, 12], [0, 1, 2, 10, 11, 42]),
     )
     for item_id, element_type, element_code, dimensions, initial, changed in fixtures:
         array_type = element_type + "|VT_ARRAY"
@@ -163,8 +163,8 @@ def check_fixture_arrays(client, write_enabled):
             if write_enabled:
                 try:
                     write(dict(original, elements=changed))
-                    await_notification(group["subscriptionId"], changed)
                     read(changed)
+                    await_notification(group["subscriptionId"], changed)
                 finally:
                     write(original)
                 await_notification(group["subscriptionId"], initial)

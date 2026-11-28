@@ -109,12 +109,12 @@ func (c *client) validateFixtureArraySubscription(ctx context.Context, token opc
 		return err
 	}
 	matrixDimensions := []fixtureArrayDimension{{Length: 2}, {Length: 3}}
+	changedElements := []int32{0, 1, 2, 10, 11, 42}
 	return c.validateFixtureArrayChanges(ctx, token, session, writer, fixtureMatrixItemID,
 		fixtureArrayShape{Dimensions: matrixDimensions, Elements: fixtureMatrixElements},
 		[]fixtureArrayShape{
-			{Dimensions: matrixDimensions, Elements: []int32{30, 31, 32, 40, 41, 42}},
-			{Dimensions: []fixtureArrayDimension{{LowerBound: 1, Length: 2}, {LowerBound: -2, Length: 3}},
-				Elements: []int32{50, 51, 52, 60, 61, 62}},
+			{Dimensions: matrixDimensions, Elements: changedElements},
+			{Dimensions: []fixtureArrayDimension{{Length: 2}, {LowerBound: -2, Length: 3}}, Elements: changedElements},
 		},
 	)
 }

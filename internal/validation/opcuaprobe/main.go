@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jiind/opcda-access-adapter/internal/opcua"
+	"github.com/jiind/opcda-access-adapter/internal/validation/fixture"
 )
 
 // errSourceNotConnected is the one Browse status that means "not yet" rather
@@ -44,19 +45,22 @@ func main() {
 	analogFixture := flag.Bool("analog-fixture", false, "verify the real DA fixture's analog item and percent deadband")
 	arrayWriterURL := flag.String("array-writer-url", "", "loopback HTTP writer for the real DA fixture")
 	reconnectSignals := flag.String("reconnect-signals", "", "controller directory for a real DA fixture outage")
+	optionalInterfaces := flag.String("optional-interfaces", "", "fixture profile: no-browse-properties or no-callbacks")
 	timeout := flag.Duration("timeout", time.Minute, "bounded scenario deadline")
 	flag.Parse()
+	profile := fixture.OptionalInterfaceProfile(*optionalInterfaces)
 	if flag.NArg() != 0 || *endpointURL == "" || *policyURI == "" ||
 		*timeout <= 0 || *timeout > maximumProbeTimeout || (!*arrayFixture && *arrayWriterURL != "") ||
-		(*reconnectSignals != "" && (!*arrayFixture || !*writeEnabled)) || (*analogFixture && !*writeEnabled) {
+		(*reconnectSignals != "" && (!*arrayFixture || !*writeEnabled)) || (*analogFixture && !*writeEnabled) ||
+		(profile != "" && (!profile.Valid() || !*writeEnabled || *arrayFixture || *analogFixture || *reconnectSignals != "")) {
 		fmt.Fprintln(os.Stderr,
-			"usage: opcuaprobe -address HOST:PORT -endpoint-url URL -security-policy-uri URI [-write-enabled] [-array-fixture] [-analog-fixture] [-array-writer-url URL] [-reconnect-signals DIR] [-timeout DURATION]")
+			"usage: opcuaprobe -address HOST:PORT -endpoint-url URL -security-policy-uri URI [-write-enabled] [-array-fixture] [-analog-fixture] [-array-writer-url URL] [-reconnect-signals DIR] [-optional-interfaces PROFILE] [-timeout DURATION]")
 		os.Exit(2)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	if err := run(ctx, *address, *endpointURL, *policyURI, *writeEnabled, *arrayFixture, *analogFixture, *arrayWriterURL, *reconnectSignals); err != nil {
+	if err := run(ctx, *address, *endpointURL, *policyURI, *writeEnabled, *arrayFixture, *analogFixture, *arrayWriterURL, *reconnectSignals, profile); err != nil {
 		fmt.Fprintf(os.Stderr, "OPCUA_REAL_DA_FAIL %v\n", err)
 		os.Exit(1)
 	}
@@ -96,7 +100,8 @@ type client struct {
 	policyURI string
 }
 
-func run(ctx context.Context, address, endpointURL, policyURI string, writeEnabled, arrayFixture, analogFixture bool, arrayWriterURL, reconnectSignals string) error {
+func run(ctx context.Context, address, endpointURL, policyURI string, writeEnabled, arrayFixture, analogFixture bool,
+	arrayWriterURL, reconnectSignals string, profile fixture.OptionalInterfaceProfile) error {
 	deadline, _ := ctx.Deadline()
 	conn, err := dialWhenReady(ctx, address)
 	if err != nil {
@@ -170,6 +175,9 @@ func run(ctx context.Context, address, endpointURL, policyURI string, writeEnabl
 		return err
 	}
 	fmt.Print("opcua session created and activated\n")
+	if profile != "" {
+		return c.validateOptionalInterfaces(ctx, token, session, profile)
+	}
 
 	items, err := c.waitForSourceItems(token, session)
 	if err != nil {
@@ -1206,7 +1214,7 @@ func (c *client) browse(token opcua.ChannelSecurityToken, session opcua.NodeID, 
 		return nil, errSourceNotConnected
 	}
 	if response.Results[0].StatusCode != opcua.StatusGood {
-		return nil, fmt.Errorf("browse returned %s", response.Results[0].StatusCode.Hex())
+		return nil, browseStatusError(response.Results[0].StatusCode)
 	}
 	return response.Results[0].References, nil
 }

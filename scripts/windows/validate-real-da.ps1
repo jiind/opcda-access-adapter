@@ -1111,6 +1111,124 @@ function Read-Items {
     return Require-Status -Response $response -Expected 200 -Operation 'Read'
 }
 
+function Test-HTTPOptionalInterfaces {
+    param([string]$Profile)
+
+    $probe = Start-Adapter -WriteEnabled $true -Label "http-$Profile"
+    try {
+        $status = Wait-Connected
+        $discovery = if ($Profile -eq 'no-browse-properties') { 'unsupported' } else { 'supported' }
+        $callbacks = $Profile -ne 'no-callbacks'
+        Assert-True (([Guid]$status.source.clsid -eq [Guid]$expectedCLSID) -and $status.writeEnabled -and
+            $status.capabilities.browse -ceq $discovery -and $status.capabilities.properties -ceq $discovery -and
+            $status.capabilities.subscribe -eq $callbacks -and $status.capabilities.read -and $status.capabilities.write) `
+            'HTTP Status did not report the fixture source and its available DA interfaces'
+
+        $itemID = 'Test/Float'
+        $browseBody = ConvertTo-RequestJSON @{ path = @('Test') }
+        $browse = Send-AdapterRequest -Method POST -Path '/v1/browse' -Body $browseBody
+        $availableBody = ConvertTo-RequestJSON @{ itemId = $itemID }
+        $available = Send-AdapterRequest -Method POST -Path '/v1/properties/available' -Body $availableBody
+        $propertyBody = ConvertTo-RequestJSON @{ itemId = $itemID; propertyIds = @(5) }
+        $properties = Send-AdapterRequest -Method POST -Path '/v1/properties' -Body $propertyBody
+        if ($discovery -eq 'unsupported') {
+            $browseError = Require-Status -Response $browse -Expected 422 -Operation 'unsupported Browse'
+            Assert-True ($browseError.error.code -ceq 'BROWSE_UNSUPPORTED') 'HTTP Browse lost its capability error'
+            foreach ($response in @($available, $properties)) {
+                $failure = Require-Status -Response $response -Expected 422 -Operation 'unsupported properties'
+                Assert-True ($failure.error.code -ceq 'PROPERTIES_UNSUPPORTED') 'HTTP properties lost their capability error'
+            }
+        }
+        else {
+            $entries = Require-Status -Response $browse -Expected 200 -Operation 'Browse without callbacks'
+            Assert-True (@($entries.entries | Where-Object { $_.kind -eq 'item' -and $_.itemId -ceq $itemID }).Count -eq 1) 'HTTP Browse omitted the known item'
+            $list = Require-Status -Response $available -Expected 200 -Operation 'property discovery without callbacks'
+            Assert-True (@($list.properties | Where-Object { $_.propertyId -eq 5 }).Count -eq 1) 'HTTP property discovery omitted access rights'
+            $value = Require-Status -Response $properties -Expected 200 -Operation 'property Read without callbacks'
+            Assert-True ($value.results.Count -eq 1 -and $value.results[0].ok -and $value.results[0].propertyId -eq 5) 'HTTP property Read failed'
+        }
+
+        $missing = '__opcda_adapter_invalid_item__'
+        $read = (Read-Items @($itemID, $missing)).results
+        Assert-True ($read.Count -eq 2 -and $read[0].ok -and $read[0].itemId -ceq $itemID -and
+            $read[0].dataType.name -ceq 'VT_R4' -and $read[0].canonicalDataType.name -ceq 'VT_R4' -and
+            $read[0].quality -eq 192 -and $read[0].timestampPresent) 'HTTP Read lost the known item or its DA metadata'
+        Assert-True (-not $read[1].ok -and $read[1].itemId -ceq $missing -and
+            $read[1].hresult.hex -ceq '0xC0040007') 'HTTP Read lost the unknown item HRESULT'
+        $writeBody = ConvertTo-RequestJSON @{ items = @(@{
+            itemId = $itemID; dataType = 'VT_R4'; valueEncoding = 'json'; value = $read[0].value
+        }) }
+        $writeResponse = Send-AdapterRequest -Method POST -Path '/v1/write' -Body $writeBody
+        $written = Require-Status -Response $writeResponse -Expected 200 -Operation 'same-value Write'
+        Assert-True ($written.results.Count -eq 1 -and $written.results[0].ok) 'HTTP typed Write failed'
+        $readback = (Read-Items @($itemID)).results
+        Assert-True ($readback.Count -eq 1 -and $readback[0].ok -and $readback[0].value -eq $read[0].value) 'HTTP same-value Write did not read back'
+        $final = Wait-Connected
+        Assert-True ($final.source.connectionGeneration -eq $status.source.connectionGeneration) 'HTTP optional-interface calls changed the connection generation'
+        Write-Host "HTTP_REAL_DA_OPTIONAL_INTERFACES_PASS profile=$Profile read=true write=true callbackCapability=$($callbacks.ToString().ToLowerInvariant()) valuesLogged=false"
+    }
+    finally {
+        Stop-Adapter $probe
+    }
+}
+
+function Test-OptionalDAInterfaces {
+    $modePath = Join-Path $script:ServerRoot 'OpcTestServer.validation.ini'
+    $modes = [ordered]@{ 'no-browse-properties' = 1; 'no-callbacks' = 2 }
+    foreach ($entry in $modes.GetEnumerator()) {
+        Stop-ServerProcesses
+        Assert-True (@(Get-ServerProcesses).Count -eq 0) 'the previous validation source did not exit'
+        $profile = $entry.Key
+        $modeFile = [IO.File]::Open($modePath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            try {
+                $bytes = [Text.Encoding]::ASCII.GetBytes("[Validation]`r`nProfile=$($entry.Value)`r`n")
+                $modeFile.Write($bytes, 0, $bytes.Length)
+            }
+            finally {
+                $modeFile.Dispose()
+            }
+            Test-HTTPOptionalInterfaces -Profile $profile
+
+            if ($null -ne $script:GRPCProbeExecutable) {
+                $port = 18671
+                $process = Start-GRPCAdapter -WriteEnabled $true -Port $port -Label "grpc-$profile"
+                try {
+                    Invoke-NativeProcess -FilePath $script:GRPCProbeExecutable -ArgumentList @(
+                        '-address', "127.0.0.1:$port", '-expected-clsid', $expectedCLSID,
+                        '-write-enabled', '-optional-interfaces', $profile
+                    ) -TimeoutSeconds 70
+                }
+                finally {
+                    Stop-Adapter $process
+                }
+            }
+            if ($null -ne $script:OPCUAProbeExecutable) {
+                $port = 18771
+                $process = Start-OPCUAAdapter -WriteEnabled $true -Port $port -Label "opcua-$profile"
+                try {
+                    Invoke-NativeProcess -FilePath $script:OPCUAProbeExecutable -ArgumentList @(
+                        '-address', "127.0.0.1:$port", '-endpoint-url', "opc.tcp://127.0.0.1:$port",
+                        '-security-policy-uri', $env:OPCDA_OPCUA_SECURITY_POLICY_URI,
+                        '-write-enabled', '-optional-interfaces', $profile
+                    ) -TimeoutSeconds 70
+                }
+                finally {
+                    Stop-Adapter $process
+                }
+            }
+            Invoke-NativeProcess -FilePath (Get-Command python -ErrorAction Stop).Source -ArgumentList @(
+                (Join-Path $PSScriptRoot '../mcp/check.py'), '--adapter', $script:AdapterExecutable,
+                '--clsid', $expectedCLSID, '--real-da', '--optional-interfaces', $profile
+            ) -TimeoutSeconds 90
+        }
+        finally {
+            try { Stop-ServerProcesses }
+            finally { Remove-Item -LiteralPath $modePath }
+        }
+    }
+}
+
 function Test-HTTPRegistrationLimit {
     param([object]$FixtureFloat)
 
@@ -1384,6 +1502,7 @@ try {
 
     Write-Host "Registered source=$($script:ProgID) architecture=$serverPlatform using local COM"
     Test-LocalDetection
+    Test-OptionalDAInterfaces
     Test-GuidedSetupWindowsService
     Test-GuidedSetupWindowsServiceForFrontend -Frontend grpc
     Test-GRPCWriteEnabledForeground

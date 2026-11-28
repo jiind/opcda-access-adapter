@@ -102,9 +102,12 @@ if (Test-Path -LiteralPath $stage) {
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
 $generatorPlatform = if ($Platform -eq 'x86') { 'Win32' } else { 'x64' }
-$arrayPatch = Join-Path $PSScriptRoot 'opcf-validation-arrays.patch'
-# Apply the test item changes to the pinned checkout during the build.
-Invoke-CheckedNative -FilePath 'git' -ArgumentList @('-C', $source, 'apply', '--unidiff-zero', $arrayPatch)
+$fixturePatches = @(
+    (Join-Path $PSScriptRoot 'opcf-validation-arrays.patch')
+    (Join-Path $PSScriptRoot 'opcf-validation-optional-interfaces.patch')
+)
+# Apply the fixture changes to the pinned checkout during the build.
+Invoke-CheckedNative -FilePath 'git' -ArgumentList (@('-C', $source, 'apply', '--unidiff-zero') + $fixturePatches)
 try {
     Invoke-DefenderGate -Path $source
     Invoke-CheckedNative -FilePath 'cmake' -ArgumentList @(
@@ -121,7 +124,7 @@ try {
     )
 }
 finally {
-    Invoke-CheckedNative -FilePath 'git' -ArgumentList @('-C', $source, 'apply', '--unidiff-zero', '--reverse', $arrayPatch)
+    Invoke-CheckedNative -FilePath 'git' -ArgumentList (@('-C', $source, 'apply', '--unidiff-zero', '--reverse') + $fixturePatches)
 }
 
 $serverName = "OpcTestServer_$Platform.exe"

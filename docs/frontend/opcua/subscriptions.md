@@ -294,8 +294,13 @@ answered from its own goroutine while the read loop carries on, writes to the
 socket are serialised — the send sequence number is assigned under the same lock,
 so chunks cannot interleave or go out of order — and a held request is released
 when its connection ends. The read deadline is extended while a connection has
-Publish requests outstanding: such a connection is idle because **the server owes
-it a response**, not because the client has gone away.
+Publish requests outstanding. Once the last request completes, the ordinary
+read timeout starts again, even if the client sends no further request.
+
+A Publish request with a nonzero `timeoutHint` expires after that many
+milliseconds from receipt. It returns a `Bad_Timeout` ServiceFault using the
+request's handle. Pending notifications stay available for another Publish on
+the session. [OPC UA Part 4, 7.32](https://reference.opcfoundation.org/specs/OPC-10000-4/7.32)
 
 Table 89's guidance that a server should limit active Publish requests, while
 accepting more than the number of subscriptions created, is implemented as a

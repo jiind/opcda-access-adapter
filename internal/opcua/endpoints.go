@@ -2,7 +2,13 @@ package opcua
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Discovery service encoding identifiers from the OPC Foundation NodeIds table.
@@ -382,9 +388,59 @@ type EndpointConfig struct {
 	AnonymousPolicyID string
 }
 
+// ValidateEndpointURL checks the client address published by the UA-TCP
+// endpoint. Its host and port can differ from the listener's bind address.
+func ValidateEndpointURL(value string) error {
+	if value == "" {
+		return fmt.Errorf("the OPC UA endpoint URL is required")
+	}
+	// Clients may use the advertised URL in the UA-TCP Hello message.
+	if len(value) >= MaxEndpointURLBytes {
+		return fmt.Errorf("the OPC UA endpoint URL must be shorter than %d bytes", MaxEndpointURLBytes)
+	}
+	if !utf8.ValidString(value) || strings.ContainsFunc(value, func(char rune) bool {
+		return unicode.IsSpace(char) || unicode.IsControl(char)
+	}) {
+		return fmt.Errorf("the OPC UA endpoint URL must be a valid URL")
+	}
+	endpoint, err := url.Parse(value)
+	if err != nil {
+		// The parse error can include the original URL and its user information.
+		return fmt.Errorf("the OPC UA endpoint URL must be a valid URL")
+	}
+	if endpoint.Scheme != "opc.tcp" {
+		return fmt.Errorf("the OPC UA endpoint URL must use the opc.tcp scheme")
+	}
+	if endpoint.User != nil {
+		return fmt.Errorf("the OPC UA endpoint URL must omit user information")
+	}
+	host := endpoint.Hostname()
+	if host == "" {
+		return fmt.Errorf("the OPC UA endpoint URL requires a host")
+	}
+	address, parseErr := netip.ParseAddr(host)
+	if strings.HasPrefix(endpoint.Host, "[") {
+		if parseErr != nil || !address.Is6() {
+			return fmt.Errorf("the OPC UA endpoint URL requires a valid bracketed IPv6 address")
+		}
+	} else if strings.ContainsAny(host, "[]:") {
+		return fmt.Errorf("the OPC UA endpoint URL requires a valid host name or bracketed IPv6 address")
+	}
+	if host == "*" || address.Unmap().IsUnspecified() {
+		return fmt.Errorf("the OPC UA endpoint URL requires a concrete host address")
+	}
+	if port := endpoint.Port(); port != "" || strings.HasSuffix(endpoint.Host, ":") {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || number == 0 {
+			return fmt.Errorf("the OPC UA endpoint URL port must be between 1 and 65535 if specified")
+		}
+	}
+	return nil
+}
+
 func (config EndpointConfig) validate() error {
-	if config.EndpointURL == "" {
-		return fmt.Errorf("an endpoint URL is required")
+	if err := ValidateEndpointURL(config.EndpointURL); err != nil {
+		return err
 	}
 	if config.ApplicationURI == "" {
 		return fmt.Errorf("an application URI is required")

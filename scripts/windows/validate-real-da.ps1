@@ -953,6 +953,43 @@ function Test-GuidedSetupWindowsService {
     }
 }
 
+function Test-OPCUAAdvertisedEndpointRefusal {
+    param(
+        [string[]]$SetupOptions,
+        [string]$Answers,
+        [string]$ServiceName,
+        [string]$ConfigPath
+    )
+
+    $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+    $configDirectory = Split-Path -Parent $ConfigPath
+    $guidedPath = Join-Path $configDirectory 'invalid-guided-endpoint.json'
+    $storedPath = Join-Path $configDirectory 'invalid-stored-endpoint.json'
+    $setup = @('setup', '--config', $guidedPath, '--service-name', $ServiceName) + $SetupOptions
+    $cases = @(
+        @{ URL = 'opc.tcp://127.0.0.1:0/source'; Diagnostic = 'port must be between 1 and 65535' },
+        @{ URL = 'opc.tcp:///source'; Diagnostic = 'requires a host' },
+        @{ URL = 'https://127.0.0.1:4840/source'; Diagnostic = 'must use the opc\.tcp scheme' },
+        @{ URL = 'opc.tcp://0.0.0.0:4840/source'; Diagnostic = 'requires a concrete host address' }
+    )
+    foreach ($case in $cases) {
+        $diagnostic = "OPC UA endpoint URL $($case.Diagnostic)"
+        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList ($setup + @('--opcua-endpoint-url', $case.URL)) `
+            -StandardInputText $Answers -TimeoutSeconds 30 -ExpectedExitCode 2 -ExpectedErrorPattern "build guided configuration: .*$diagnostic"
+        Assert-True (-not (Test-Path -LiteralPath $guidedPath)) 'setup wrote an invalid OPC UA endpoint configuration'
+        Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
+
+        $config.frontend.opcua.endpointUrl = $case.URL
+        [IO.File]::WriteAllText($storedPath, ($config | ConvertTo-Json -Depth 8))
+        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @('run', '--config', $storedPath) `
+            -TimeoutSeconds 30 -ExpectedExitCode 1 -ExpectedErrorPattern "run configured adapter: .*$diagnostic"
+        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @('service', 'install', '--config', $storedPath, '--name', $ServiceName) `
+            -TimeoutSeconds 60 -ExpectedExitCode 1 -ExpectedErrorPattern "validate service configuration: .*$diagnostic"
+        Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
+    }
+    Write-Host "OPCUA_ADVERTISED_ENDPOINT_REFUSAL_PASS arch=$AdapterArch cases=$($cases.Count) guided=true fileRun=true service=true configCreated=false"
+}
+
 function Test-GuidedSetupWindowsServiceForFrontend {
     param(
         [Parameter(Mandatory = $true)]
@@ -978,11 +1015,10 @@ function Test-GuidedSetupWindowsServiceForFrontend {
         $choice = 3
         $port = 18753 + $portOffset
         $listenAddress = "127.0.0.1:$port"
-        $endpoint = "opc.tcp://$listenAddress"
+        $endpoint = "opc.tcp://localhost:$port/fixture/source%20line"
         $policy = 'http://opcfoundation.org/UA/SecurityPolicy#None'
         $setupOptions = @(
             '--opcua-listen', $listenAddress,
-            '--opcua-endpoint-url', $endpoint,
             '--opcua-application-uri', 'urn:validation:opcua-service:application',
             '--opcua-namespace-uri', 'urn:validation:opcua-service:source',
             '--opcua-security-policy-uri', $policy,
@@ -996,6 +1032,9 @@ function Test-GuidedSetupWindowsServiceForFrontend {
     New-Item -ItemType Directory -Path $configDirectory | Out-Null
     try {
         $setupArguments = @('setup', '--config', $configPath, '--service-name', $serviceName) + $setupOptions
+        if ($Frontend -eq 'opcua') {
+            $setupArguments += @('--opcua-endpoint-url', $endpoint)
+        }
         $startup = @{
             Frontend = $Frontend
             ServiceName = $serviceName
@@ -1014,6 +1053,9 @@ function Test-GuidedSetupWindowsServiceForFrontend {
         Assert-True ($configuredListener -ceq $listenAddress) "$Frontend guided config listener changed"
         Assert-True ($null -eq $guidedConfig.frontend.PSObject.Properties['httpListen']) "$Frontend guided config retained an HTTP listener"
         Assert-True (-not [bool]$guidedConfig.writeEnabled) "$Frontend guided setup enabled Write by default"
+        if ($Frontend -eq 'opcua') {
+            Assert-True ($guidedConfig.frontend.opcua.endpointUrl -ceq $endpoint) 'guided config changed the advertised OPC UA URL'
+        }
 
         $installed = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
         Assert-True ($null -ne $installed) "$Frontend guided setup did not install the Windows Service"
@@ -1032,6 +1074,10 @@ function Test-GuidedSetupWindowsServiceForFrontend {
             'service', 'uninstall', '--name', $serviceName
         ) -TimeoutSeconds 60
         Assert-ServiceRegistrationAbsent -ServiceName $serviceName
+        if ($Frontend -eq 'opcua') {
+            Test-OPCUAAdvertisedEndpointRefusal -SetupOptions $setupOptions -Answers $answers -ServiceName $serviceName -ConfigPath $configPath
+            Write-Host "OPCUA_SERVICE_ADVERTISED_ENDPOINT_PASS arch=$AdapterArch distinctBindHost=true resourcePath=true discoveryURL=true"
+        }
         Write-Host "GUIDED_SETUP_${label}_SERVICE_PASS arch=$AdapterArch account=LocalService configVersion=$($script:ConfigFileVersion) source=exact-clsid frontend=$Frontend writeEnabled=false"
     }
     finally {

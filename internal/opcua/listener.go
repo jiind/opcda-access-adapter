@@ -444,6 +444,9 @@ type connectionState struct {
 	done chan struct{}
 	// publishing counts the Publish requests being held for this connection.
 	publishing atomic.Int32
+	// readDeadlineMu serializes deadline updates by the read loop and the
+	// goroutine that completes the last outstanding Publish.
+	readDeadlineMu sync.Mutex
 }
 
 func (l *Listener) serveConnection(conn net.Conn) {
@@ -467,7 +470,7 @@ func (l *Listener) serveConnection(conn net.Conn) {
 	// 7.1.3: close a connection that never sends a Hello.
 	deadline := l.config.HelloTimeout
 	for {
-		if err := conn.SetReadDeadline(time.Now().Add(deadline)); err != nil {
+		if err := l.setReadDeadline(conn, state, deadline); err != nil {
 			return
 		}
 		header, body, err := readMessage(conn, state.receiveSize)
@@ -480,15 +483,16 @@ func (l *Listener) serveConnection(conn net.Conn) {
 			return
 		}
 		deadline = l.config.ReadTimeout
-		if state.publishing.Load() > 0 {
-			// The connection is idle because the server owes this client a
-			// Publish response, not because the client has gone away. Closing
-			// it here would break the one exchange a subscription depends on,
-			// so the read deadline waits for the keep-alive that is already
-			// bounded by the subscription's own interval.
-			deadline = l.publishIdleTimeout()
-		}
 	}
+}
+
+func (l *Listener) setReadDeadline(conn net.Conn, state *connectionState, timeout time.Duration) error {
+	state.readDeadlineMu.Lock()
+	defer state.readDeadlineMu.Unlock()
+	if state.publishing.Load() > 0 {
+		timeout = l.publishIdleTimeout()
+	}
+	return conn.SetReadDeadline(time.Now().Add(timeout))
 }
 
 // readMessage reads one framed message. The header is validated against the
@@ -1498,7 +1502,11 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 	l.active.Add(1)
 	go func() {
 		defer l.active.Done()
-		defer state.publishing.Add(-1)
+		defer func() {
+			if state.publishing.Add(-1) == 0 {
+				_ = l.setReadDeadline(conn, state, l.config.ReadTimeout)
+			}
+		}()
 		defer releaseRequest()
 		var terminalCause error
 		defer func() {

@@ -56,7 +56,12 @@ func testListenerConfig() ListenerConfig {
 
 func startTestListener(t *testing.T, config ListenerConfig) (*Listener, string) {
 	t.Helper()
-	listener, err := NewListener(config, 1000, 2000)
+	return startTestListenerWithRuntime(t, config, nil)
+}
+
+func startTestListenerWithRuntime(t *testing.T, config ListenerConfig, runtime opcda.Runtime) (*Listener, string) {
+	t.Helper()
+	listener, err := NewListenerWithRuntime(config, runtime, 1000, 2000)
 	if err != nil {
 		t.Fatalf("NewListener: %v", err)
 	}

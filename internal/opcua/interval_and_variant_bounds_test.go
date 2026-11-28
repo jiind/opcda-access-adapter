@@ -3,6 +3,7 @@ package opcua
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
 	"os"
 	"testing"
@@ -215,6 +216,72 @@ func TestAQuietConnectionOwedNothingIsClosedAtTheReadTimeout(t *testing.T) {
 	} else if errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Error("a quiet connection the server owed nothing was still open long past " +
 			"the read timeout")
+	}
+}
+
+func TestReadTimeoutResumesAfterTheLastPublish(t *testing.T) {
+	config := testListenerConfig()
+	config.ReadTimeout = 750 * time.Millisecond
+	listener, address := startTestListenerWithRuntime(t, config, &subscribingRuntime{})
+	client := dialTestClient(t, address)
+	client.hello()
+	opened, err := client.openChannel(0, TokenRequestIssue, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := opened.SecurityToken
+	created, err := client.createSession(token, 2, testClientNonce())
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := created.AuthenticationToken
+	if _, err := client.activateSession(token, 3, auth, NullExtensionObject()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listener.subs.CreateSubscription(string(auth.Opaque), CreateSubscriptionRequest{
+		RequestedPublishingInterval: 250,
+		RequestedMaxKeepAliveCount:  100,
+		PublishingEnabled:           true,
+	}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	publish := func(handle, hint uint32) (uint32, *Decoder, error) {
+		t.Helper()
+		header := requestHeaderFor(auth, handle)
+		header.TimeoutHint = hint
+		encoder, err := NewEncoder(client.limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoder.WritePublishRequest(PublishRequest{Header: header})
+		body, err := encoder.Bytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.callService(token, handle, body)
+	}
+	if identifier, _, err := publish(4, 0); err != nil || identifier != PublishResponseEncodingID {
+		t.Fatalf("initial Publish returned service %d, error %v", identifier, err)
+	}
+
+	// The server must keep the socket open past its ordinary read deadline
+	// while this Publish is waiting.
+	hint := uint32(2 * config.ReadTimeout / time.Millisecond)
+	identifier, decoder, err := publish(5, hint)
+	if err != nil || identifier != ServiceFaultEncodingID {
+		t.Fatalf("held Publish returned service %d, error %v", identifier, err)
+	}
+	fault, err := decoder.ReadResponseHeader()
+	if err != nil || fault.ServiceResult != StatusBadTimeout {
+		t.Fatalf("held Publish returned status %s, error %v", fault.ServiceResult.Hex(), err)
+	}
+	if err := client.conn.SetReadDeadline(time.Now().Add(3 * config.ReadTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	var next [1]byte
+	if _, err := client.conn.Read(next[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after the last Publish returned %v, want EOF after the ordinary timeout", err)
 	}
 }
 

@@ -34,9 +34,9 @@ func TestGuidedSetupRequiresExplicitSourceFrontendAndServiceChoice(t *testing.T)
 			foregroundCalls++
 			return nil
 		},
-		installAndStart: func(options serviceInstallOptions) error {
+		installAndStart: func(options serviceInstallOptions) (serviceInstallResult, error) {
 			installed = options
-			return nil
+			return serviceInstallResult{}, nil
 		},
 	}
 	var output, errorOutput bytes.Buffer
@@ -94,9 +94,9 @@ func TestGuidedSetupSaveOnlyWritesLoadableConfiguration(t *testing.T) {
 			actionCalls++
 			return nil
 		},
-		installAndStart: func(serviceInstallOptions) error {
+		installAndStart: func(serviceInstallOptions) (serviceInstallResult, error) {
 			actionCalls++
-			return nil
+			return serviceInstallResult{}, nil
 		},
 	}
 	var output, errorOutput bytes.Buffer
@@ -156,9 +156,12 @@ func TestGuidedSetupCancelHasNoSideEffects(t *testing.T) {
 		detect: func(context.Context, opcda.LocalDetectionLimits) ([]opcda.DetectedLocalServer, error) {
 			return []opcda.DetectedLocalServer{{CLSID: "{A}"}}, nil
 		},
-		writeConfig:     func(string, app.Config) error { writes++; return nil },
-		runForeground:   func(string) error { actions++; return nil },
-		installAndStart: func(serviceInstallOptions) error { actions++; return nil },
+		writeConfig:   func(string, app.Config) error { writes++; return nil },
+		runForeground: func(string) error { actions++; return nil },
+		installAndStart: func(serviceInstallOptions) (serviceInstallResult, error) {
+			actions++
+			return serviceInstallResult{}, nil
+		},
 	}
 	var output, errorOutput bytes.Buffer
 	code := runSetup(nil, strings.NewReader("1\n1\n1\nn\n"), &output, &errorOutput, dependencies)
@@ -180,9 +183,9 @@ func TestGuidedSetupDoesNotFallbackOrRetryAfterServiceFailure(t *testing.T) {
 		},
 		writeConfig:   app.WriteConfigFileExclusive,
 		runForeground: func(string) error { foreground++; return nil },
-		installAndStart: func(serviceInstallOptions) error {
+		installAndStart: func(serviceInstallOptions) (serviceInstallResult, error) {
 			installs++
-			return errors.New("access denied")
+			return serviceInstallResult{}, errors.New("access denied")
 		},
 	}
 	var output, errorOutput bytes.Buffer
@@ -245,9 +248,12 @@ func TestGuidedSetupRefusesExistingConfigBeforeAction(t *testing.T) {
 		detect: func(context.Context, opcda.LocalDetectionLimits) ([]opcda.DetectedLocalServer, error) {
 			return []opcda.DetectedLocalServer{{CLSID: "{A}"}}, nil
 		},
-		writeConfig:     app.WriteConfigFileExclusive,
-		runForeground:   func(string) error { actions++; return nil },
-		installAndStart: func(serviceInstallOptions) error { actions++; return nil },
+		writeConfig:   app.WriteConfigFileExclusive,
+		runForeground: func(string) error { actions++; return nil },
+		installAndStart: func(serviceInstallOptions) (serviceInstallResult, error) {
+			actions++
+			return serviceInstallResult{}, nil
+		},
 	}
 	var output, errorOutput bytes.Buffer
 	code := runSetup([]string{"--config", path}, strings.NewReader("1\n1\n2\ny\n"), &output, &errorOutput, dependencies)

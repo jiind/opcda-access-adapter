@@ -197,6 +197,13 @@ record and the latest connection state on its next status check.
 The same DA diagnostic remains available in HTTP `/v1/status` and gRPC
 `OPCDAAccess.Status`.
 
+Use port `0` to let Windows choose a port at each startup. Guided setup saves
+the configured `:0`. Both setup and `service install` print the assigned HTTP
+or gRPC endpoint once the service's listener-started event is visible. If the
+installer cannot read that event, check it under the service name in the
+Windows Application Event Log. OPC UA publishes its explicitly configured
+endpoint URL.
+
 If Windows refuses the listener bind because an address is occupied, denied,
 or unavailable, the installer shows the configured frontend and address,
 the Windows error, and the Application Event Log source to check. The installer

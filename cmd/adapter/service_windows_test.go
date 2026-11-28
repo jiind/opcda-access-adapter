@@ -111,3 +111,22 @@ func TestServiceStartupErrorIdentifiesFailingStage(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceListenerAddressRequiresCurrentFrontendRecord(t *testing.T) {
+	http := serviceListenerMessagePrefix(app.FrontendHTTP)
+	grpc := serviceListenerMessagePrefix(app.FrontendGRPC)
+	events := []serviceInformationEvent{
+		{RecordID: 17, Data: []string{"OPC DA source connected (generation 1)"}},
+		{RecordID: 16, Data: []string{http + "127.0.0.1:0"}},
+		{RecordID: 15, Data: []string{http + "[::1%bad\nzone]:56000"}},
+		{RecordID: 14, Data: []string{grpc + "127.0.0.1:51001"}},
+		{RecordID: 12, Data: []string{http + "127.0.0.1:51000"}},
+	}
+	if address := serviceListenerAddress(events, app.FrontendHTTP, 12); address != "" {
+		t.Fatalf("reported an address from a stale, invalid, or different frontend record %q", address)
+	}
+	events = append([]serviceInformationEvent{{RecordID: 18, Data: []string{http + "[::1]:51800"}}}, events...)
+	if address := serviceListenerAddress(events, app.FrontendHTTP, 12); address != "[::1]:51800" {
+		t.Fatalf("address=%q, want the current IPv6 listener", address)
+	}
+}

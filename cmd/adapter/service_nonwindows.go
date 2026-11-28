@@ -4,8 +4,8 @@ package main
 
 import "fmt"
 
-func installAndStartWindowsService(serviceInstallOptions) error {
-	return fmt.Errorf("Windows Service installation requires Windows")
+func installAndStartWindowsService(serviceInstallOptions) (serviceInstallResult, error) {
+	return serviceInstallResult{}, fmt.Errorf("Windows Service installation requires Windows")
 }
 
 func uninstallWindowsService(string) error {

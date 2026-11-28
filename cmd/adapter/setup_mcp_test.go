@@ -31,9 +31,9 @@ func TestGuidedMCPSetupSavesOnly(t *testing.T) {
 			started = true
 			return nil
 		},
-		installAndStart: func(serviceInstallOptions) error {
+		installAndStart: func(serviceInstallOptions) (serviceInstallResult, error) {
 			started = true
-			return nil
+			return serviceInstallResult{}, nil
 		},
 	}
 	var output, errorOutput bytes.Buffer

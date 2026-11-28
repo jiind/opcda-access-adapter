@@ -80,7 +80,9 @@ function Invoke-NativeProcess {
 
         [int]$ExpectedExitCode = 0,
 
-        [string]$ExpectedErrorPattern
+        [string]$ExpectedErrorPattern,
+
+        [switch]$PassThru
     )
 
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
@@ -141,6 +143,7 @@ function Invoke-NativeProcess {
     if ($ExpectedErrorPattern -and $errorText -notmatch $ExpectedErrorPattern) {
         throw "$FilePath did not report the expected startup error"
     }
+    if ($PassThru) { return $outputText }
 }
 
 function ConvertTo-RequestJSON {
@@ -868,24 +871,24 @@ function Test-LocalDetection {
     Write-Host "Local OPC_DA_20 detection passed without vendor activation: $($script:ProgID)"
 }
 
-function Test-GuidedSetupWindowsService {
-    $selectedIndex = -1
+function Get-FixtureSetupChoice {
     for ($index = 0; $index -lt $script:DetectedRegistrations.servers.Count; $index++) {
         $candidate = $script:DetectedRegistrations.servers[$index]
         if ($candidate.progId -ceq $script:ProgID -and ([Guid]$candidate.clsid) -eq ([Guid]$expectedCLSID)) {
-            $selectedIndex = $index
-            break
+            return $index + 1
         }
     }
-    Assert-True ($selectedIndex -ge 0) 'guided setup fixture candidate index was not found'
+    throw 'guided setup fixture candidate index was not found'
+}
 
+function Test-GuidedSetupWindowsService {
     $script:GuidedServiceName = "OPCDAAccessAdapterFixture$AdapterArch"
     Assert-ServiceRegistrationAbsent -ServiceName $script:GuidedServiceName
     $script:GuidedConfigDirectory = Join-Path $env:ProgramData "OPCDAAccessAdapterValidation-$AdapterArch-$PID"
     New-Item -ItemType Directory -Path $script:GuidedConfigDirectory | Out-Null
     $script:GuidedConfigPath = Join-Path $script:GuidedConfigDirectory 'adapter.json'
     $guidedPort = if ($AdapterArch -eq '386') { 18081 } else { 18082 }
-    $answers = "$($selectedIndex + 1)`r`n1`r`n2`r`ny`r`n"
+    $answers = "$(Get-FixtureSetupChoice)`r`n1`r`n2`r`ny`r`n"
     try {
         $setupArguments = @(
             'setup',
@@ -957,16 +960,6 @@ function Test-GuidedSetupWindowsServiceForFrontend {
         [string]$Frontend
     )
 
-    $selectedIndex = -1
-    for ($index = 0; $index -lt $script:DetectedRegistrations.servers.Count; $index++) {
-        $candidate = $script:DetectedRegistrations.servers[$index]
-        if ($candidate.progId -ceq $script:ProgID -and ([Guid]$candidate.clsid) -eq ([Guid]$expectedCLSID)) {
-            $selectedIndex = $index
-            break
-        }
-    }
-    Assert-True ($selectedIndex -ge 0) "$Frontend guided setup fixture candidate index was not found"
-
     $label = $Frontend.ToUpperInvariant()
     $serviceName = "OPCDAAccessAdapter${label}Fixture$AdapterArch"
     Assert-ServiceRegistrationAbsent -ServiceName $serviceName
@@ -999,7 +992,7 @@ function Test-GuidedSetupWindowsServiceForFrontend {
         $probeOptions = @('-address', $listenAddress, '-endpoint-url', $endpoint, '-security-policy-uri', $policy, '-array-fixture')
     }
     Assert-True ($null -ne $probe) "$Frontend probe path is required for service validation"
-    $answers = "$($selectedIndex + 1)`r`n$choice`r`n2`r`ny`r`n"
+    $answers = "$(Get-FixtureSetupChoice)`r`n$choice`r`n2`r`ny`r`n"
     New-Item -ItemType Directory -Path $configDirectory | Out-Null
     try {
         $setupArguments = @('setup', '--config', $configPath, '--service-name', $serviceName) + $setupOptions
@@ -1047,6 +1040,96 @@ function Test-GuidedSetupWindowsServiceForFrontend {
         if (Test-Path -LiteralPath $configDirectory) {
             Remove-Item -LiteralPath $configDirectory -Recurse -Force
         }
+    }
+}
+
+function Test-ReportedServiceListener {
+    param(
+        [string]$Frontend,
+        [string]$ServiceName,
+        [long]$AfterRecordID,
+        [string]$Output
+    )
+
+    $pattern = if ($Frontend -eq 'http') {
+        '(?m)^Status: http://127\.0\.0\.1:(?<port>[1-9][0-9]{0,4})/v1/status\r?$'
+    }
+    else {
+        '(?m)^gRPC endpoint: 127\.0\.0\.1:(?<port>[1-9][0-9]{0,4}) \(opcda\.access\.v1\.OPCDAAccess/Status\)\r?$'
+    }
+    $endpoint = [regex]::Match($Output, $pattern)
+    Assert-True $endpoint.Success "$Frontend setup did not print the assigned endpoint"
+    $port = [int]$endpoint.Groups['port'].Value
+    Assert-True ($port -le 65535) "$Frontend setup reported an invalid TCP port"
+    $address = "127.0.0.1:$port"
+
+    $installed = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
+    Assert-True ($null -ne $installed -and $installed.State -ceq 'Running' -and $installed.ProcessId -gt 0) "$Frontend service is not running"
+    $listeners = @(Get-NetTCPConnection -State Listen -OwningProcess $installed.ProcessId -ErrorAction SilentlyContinue)
+    Assert-True ($listeners.Count -eq 1 -and $listeners[0].LocalAddress -ceq '127.0.0.1' -and $listeners[0].LocalPort -eq $port) "$Frontend output named a different listener"
+    $ready = Wait-ServiceStartupEvents -ProviderName $ServiceName -AfterRecordID $AfterRecordID -Frontend $Frontend
+    Assert-True $ready "$Frontend service did not record listener startup and source connection"
+    $matchingEvents = @(Get-ApplicationProviderEvents -ProviderName $ServiceName -AfterRecordID $AfterRecordID | Where-Object {
+        $_.Properties.Count -gt 0 -and $_.Properties[0].Value -ceq "OPC DA Access Adapter $Frontend listener started on $address"
+    })
+    Assert-True ($matchingEvents.Count -ge 1) "$Frontend assigned address was missing from this start's event records"
+
+    if ($Frontend -eq 'grpc') {
+        Invoke-NativeProcess -FilePath $script:GRPCProbeExecutable -ArgumentList @(
+            '-address', $address, '-expected-clsid', $expectedCLSID, '-timeout', '60s'
+        ) -TimeoutSeconds 90
+        return
+    }
+    $savedBaseURL = $script:BaseURL
+    try {
+        $script:BaseURL = "http://$address"
+        $status = Wait-Connected -TimeoutSeconds 60
+        Assert-True (([Guid]$status.source.clsid) -eq ([Guid]$expectedCLSID)) 'assigned HTTP listener connected to a different source'
+        $read = Read-Items @('Test/Int32')
+        Assert-True ($read.results.Count -eq 1 -and [bool]$read.results[0].ok) 'assigned HTTP listener could not read the source'
+    }
+    finally {
+        $script:BaseURL = $savedBaseURL
+    }
+}
+
+function Test-GuidedServiceAssignedPort {
+    param([ValidateSet('http', 'grpc')][string]$Frontend)
+
+    $choice = if ($Frontend -eq 'http') { 1 } else { 2 }
+    $listenFlag = if ($Frontend -eq 'http') { '--listen' } else { '--grpc-listen' }
+    $serviceName = "OPCDAAccessAdapterAssigned${Frontend}$AdapterArch"
+    Assert-ServiceRegistrationAbsent -ServiceName $serviceName
+    $configDirectory = Join-Path $env:ProgramData "${serviceName}-$PID"
+    New-Item -ItemType Directory -Path $configDirectory | Out-Null
+    $configPath = Join-Path $configDirectory 'adapter.json'
+    $uninstall = @('service', 'uninstall', '--name', $serviceName)
+    try {
+        $eventCheckpoint = Get-ApplicationLogRecordID
+        $setupOutput = Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
+            'setup', '--config', $configPath, $listenFlag, '127.0.0.1:0', '--service-name', $serviceName
+        ) -StandardInputText "$(Get-FixtureSetupChoice)`r`n$choice`r`n2`r`ny`r`n" -TimeoutSeconds 60 -PassThru
+        $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+        Assert-True ($config.frontend.PSObject.Properties["${Frontend}Listen"].Value -ceq '127.0.0.1:0') 'guided setup did not retain automatic port selection'
+        $configHash = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash
+        Test-ReportedServiceListener -Frontend $Frontend -ServiceName $serviceName -AfterRecordID $eventCheckpoint -Output $setupOutput
+        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList $uninstall -TimeoutSeconds 60
+        Assert-ServiceRegistrationAbsent -ServiceName $serviceName
+
+        $eventCheckpoint = Get-ApplicationLogRecordID
+        $installOutput = Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
+            'service', 'install', '--config', $configPath, '--name', $serviceName
+        ) -TimeoutSeconds 60 -PassThru
+        Test-ReportedServiceListener -Frontend $Frontend -ServiceName $serviceName -AfterRecordID $eventCheckpoint -Output $installOutput
+        Assert-True ((Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash -ceq $configHash) 'direct install changed the saved automatic port configuration'
+        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList $uninstall -TimeoutSeconds 60
+        Assert-ServiceRegistrationAbsent -ServiceName $serviceName
+        Write-Host "SERVICE_ASSIGNED_PORT_PASS arch=$AdapterArch frontend=$Frontend guided=true direct=true liveListener=true freshEvent=true configUnchanged=true"
+    }
+    finally {
+        Remove-OwnedFixtureService -ServiceName $serviceName
+        Stop-ServerProcesses
+        Remove-Item -LiteralPath $configDirectory -Recurse -Force
     }
 }
 
@@ -1633,6 +1716,8 @@ try {
     Test-OptionalDAInterfaces
     Test-GuidedSetupWindowsService
     Test-GuidedSetupWindowsServiceForFrontend -Frontend grpc
+    Test-GuidedServiceAssignedPort -Frontend http
+    Test-GuidedServiceAssignedPort -Frontend grpc
     Test-GRPCWriteEnabledForeground
     Test-MCPFrontend
     if ($null -ne $script:SubscribeProbeExecutable) {

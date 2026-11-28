@@ -32,7 +32,7 @@ type guidedSetupDependencies struct {
 	detect          localDetector
 	writeConfig     func(string, app.Config) error
 	runForeground   func(string) error
-	installAndStart func(serviceInstallOptions) error
+	installAndStart func(serviceInstallOptions) (serviceInstallResult, error)
 }
 
 type setupExecution int
@@ -280,18 +280,19 @@ func runSetup(
 			return 1
 		}
 	case setupInstallService:
-		if err := dependencies.installAndStart(serviceInstallOptions{Name: *serviceName, ConfigPath: *configPath}); err != nil {
+		result, err := dependencies.installAndStart(serviceInstallOptions{Name: *serviceName, ConfigPath: *configPath})
+		if err != nil {
 			fmt.Fprintf(errorOutput, "install and start Windows Service: %v\n", err)
 			fmt.Fprintln(errorOutput, "the reviewed configuration was retained; no foreground fallback or automatic retry was attempted")
 			return 1
 		}
 		writeServiceStarted(output, *serviceName)
-		switch config.Frontend {
-		case app.FrontendHTTP:
-			fmt.Fprintf(output, "Status: http://%s/v1/status\n", config.HTTPListenAddress)
-		case app.FrontendGRPC:
-			fmt.Fprintf(output, "gRPC endpoint: %s (opcda.access.v1.OPCDAAccess/Status)\n", config.GRPCListenAddress)
-		case app.FrontendOPCUA:
+		if usesAutomaticListenPort(config.ListenAddress()) {
+			writeAssignedServiceAddress(output, *serviceName, config.Frontend, result.assignedAddress)
+		} else if config.Frontend != app.FrontendOPCUA {
+			writeNetworkServiceAddress(output, config.Frontend, config.ListenAddress())
+		}
+		if config.Frontend == app.FrontendOPCUA {
 			fmt.Fprintf(output, "OPC UA endpoint: %s\n", config.OPCUA.EndpointURL)
 		}
 	case setupSaveOnly:

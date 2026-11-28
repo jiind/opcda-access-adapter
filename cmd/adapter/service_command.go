@@ -5,6 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
+	"net/url"
+	"strconv"
+
+	"github.com/jiind/opcda-access-adapter/internal/app"
 )
 
 type serviceInstallOptions struct {
@@ -12,8 +18,14 @@ type serviceInstallOptions struct {
 	ConfigPath string
 }
 
+type serviceInstallResult struct {
+	frontend        app.FrontendType
+	automaticPort   bool
+	assignedAddress string
+}
+
 type serviceCommandDependencies struct {
-	installAndStart func(serviceInstallOptions) error
+	installAndStart func(serviceInstallOptions) (serviceInstallResult, error)
 	uninstall       func(string) error
 	runDispatcher   func(serviceInstallOptions) error
 }
@@ -32,11 +44,15 @@ func runServiceCommand(arguments []string, output, errorOutput io.Writer, depend
 		if code != 0 {
 			return code
 		}
-		if err := dependencies.installAndStart(options); err != nil {
+		result, err := dependencies.installAndStart(options)
+		if err != nil {
 			fmt.Fprintf(errorOutput, "install and start Windows Service: %v\n", err)
 			return 1
 		}
 		writeServiceStarted(output, options.Name)
+		if result.automaticPort {
+			writeAssignedServiceAddress(output, options.Name, result.frontend, result.assignedAddress)
+		}
 		return 0
 	case "uninstall":
 		flags := flag.NewFlagSet("service uninstall", flag.ContinueOnError)
@@ -80,6 +96,39 @@ func runServiceCommand(arguments []string, output, errorOutput io.Writer, depend
 func writeServiceStarted(output io.Writer, name string) {
 	fmt.Fprintf(output, "Windows Service %s installed and started.\n", name)
 	fmt.Fprintf(output, "Check the DA source connection in the Windows Application Event Log (source %s).\n", name)
+}
+
+func usesAutomaticListenPort(address string) bool {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && number == 0
+}
+
+func writeAssignedServiceAddress(output io.Writer, name string, frontend app.FrontendType, address string) {
+	if address == "" {
+		fmt.Fprintf(output, "Check the listener-started record in the Windows Application Event Log (source %s) for the assigned TCP address.\n", name)
+		return
+	}
+	writeNetworkServiceAddress(output, frontend, address)
+}
+
+func writeNetworkServiceAddress(output io.Writer, frontend app.FrontendType, address string) {
+	host, _, _ := net.SplitHostPort(address)
+	ip, _ := netip.ParseAddr(host)
+	if host == "" || ip.IsUnspecified() || frontend == app.FrontendOPCUA {
+		fmt.Fprintf(output, "TCP listener: %s\n", address)
+		return
+	}
+	switch frontend {
+	case app.FrontendHTTP:
+		status := url.URL{Scheme: "http", Host: address, Path: "/v1/status"}
+		fmt.Fprintf(output, "Status: %s\n", status.String())
+	case app.FrontendGRPC:
+		fmt.Fprintf(output, "gRPC endpoint: %s (opcda.access.v1.OPCDAAccess/Status)\n", address)
+	}
 }
 
 func parseServiceOptions(command string, arguments []string, errorOutput io.Writer, requireConfig bool) (serviceInstallOptions, int) {

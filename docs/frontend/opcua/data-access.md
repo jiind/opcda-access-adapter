@@ -275,15 +275,14 @@ The codes themselves are described in the
 [HTTP reference](../http/errors.md#errors), which is the one place they are defined;
 this is the mapping, not a second vocabulary.
 
-`Bad_ServiceUnsupported` carries all three optional DA 2.05a interfaces —
-Browse, the callback connection point, and `IOPCItemProperties`. A source
-lacking one is reporting a capability, not failing, and answering
-`Bad_InternalError` would tell a client the server broke. The third was missing
-from that list until it was written down here: no client could reach it, because
-population treats an absent property interface as "this item has no properties"
-and every property read is of a node population attached. It was a trap for the
-next path rather than a live defect, and lists like this are where that kind of
-omission is visible.
+`Bad_ServiceUnsupported` reports an absent optional DA capability. Without
+DA Browse, Browse of the source folder returns that status and exact item
+NodeIds can still be read, written, and monitored when their respective DA
+operations are available. Without `IOPCItemProperties`, a known item has no
+DA property references and a direct Value Read of a known property NodeId
+returns `Bad_ServiceUnsupported`. Without the callback connection point,
+CreateMonitoredItems returns that status for each requested item.
+[Executed fixture results](../../validation/compatibility.md#recorded-result-optional-da-interfaces)
 
 `Bad_InternalError` is the default, so a code this table does not name arrives
 as an internal error rather than as something more specific.

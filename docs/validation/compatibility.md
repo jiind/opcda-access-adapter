@@ -7,6 +7,7 @@
 | Current Windows execution | [2026-11-29 results](#current-windows-execution-record) |
 | SAFEARRAY round trips against the fixture | [Array result](#recorded-result-safearray-round-trips) |
 | Two-dimensional SAFEARRAYs with signed lower bounds | [Array shape result](#two-dimensional-arrays-and-signed-lower-bounds) |
+| Sources without optional DA interfaces | [Optional interface result](#recorded-result-optional-da-interfaces) |
 | MCP stdio against the fixture | [MCP result](#recorded-result-mcp-stdio-and-opc-foundation-fixture) |
 | Four frontends on the Windows Graybox installation | [2026-11-28 validation](#graybox-four-frontend-validation-on-2026-11-28) |
 | One installed third-party DA server | [Graybox result](#recorded-result-graybox-gray-simulator) |
@@ -152,6 +153,8 @@ mode is outside MCP stdio's scope. The OPC UA runs used `SecurityPolicy None`.
 
 The later [array shape run](#two-dimensional-arrays-and-signed-lower-bounds)
 exercised native two-dimensional arrays through the same four frontends.
+The [optional interface run](#recorded-result-optional-da-interfaces) exercised
+known ItemIDs and capability errors with two independent fixture profiles.
 
 ## Matrix
 
@@ -231,6 +234,31 @@ and completed both jobs. [Initial run](https://github.com/jiind/opcda-access-ada
 | gRPC | Typed Read preserved both matrix shapes. Subscribe delivered initial, changed, and restored samples with exact dimensions and ordered elements. Readback confirmed the typed Write and each stream released its DA group. |
 | MCP | The independent stdio client verified the same shapes through Device Read, typed Write, and initial, changed, and restored subscription samples. It released the groups and exited cleanly. |
 | OPC UA | Browse found both nodes. Attribute Reads returned Int32 and ValueRank `0`. The zero-based Read and Publish carried `ArrayDimensions` `[2, 3]` and ordered elements. The offset Read returned status-only `Bad_NotSupported`. Changing only one lower bound produced the same status in Publish, and restoring the original array resumed value delivery. Array Write returned `Bad_TypeMismatch`. |
+
+## Recorded result: Optional DA interfaces
+
+The 2026-11-29 KST Windows Server 2025 run tested PR #268 head
+`49b4207b41de8252ebb376470df1017cb7f34290` on 386 and amd64 with the
+source-built OPC Foundation fixture. One profile omitted
+`IOPCBrowseServerAddressSpace` and `IOPCItemProperties`. The other retained
+both interfaces and omitted the group's `IOPCDataCallback` connection point.
+The fixture selected the profile for the lifetime of each server process.
+The validation removed each profile file and completed the default suite.
+
+| Frontend | Browse and properties absent | Callback connection point absent |
+|---|---|---|
+| HTTP | Status reported both capabilities as unsupported. Browse and both property endpoints returned HTTP 422 with `BROWSE_UNSUPPORTED` or `PROPERTIES_UNSUPPORTED`. The known `VT_R4` item supported Device Read and same-value Write. The unknown row preserved `0xC0040007`. | Status reported Subscribe as false. Browse, property discovery, property Read, Device Read and same-value typed Write passed. |
+| gRPC | Browse and property calls returned `Unimplemented` with their capability codes. Direct Read, typed Write, and initial, changed and restored Subscribe samples passed. | Browse and properties passed. Subscribe returned `Unimplemented` with `SUBSCRIBE_UNSUPPORTED`. The same connection supported typed Write and readback. |
+| OPC UA | Browsing the source folder and reading a known DA property's Value returned `Bad_ServiceUnsupported`. The item Browse had no property references. A known item NodeId supported Read and Write, and two MonitoredItems received initial, changed and restored values. | Browse and properties passed. CreateMonitoredItems returned `Bad_ServiceUnsupported` with no monitored item ID. Read, Write and readback passed in the same session. |
+| MCP | Browse and both property tools returned their capability errors. Read and subscription setup worked with Write disabled. With Write enabled, change and restoration callbacks arrived. | Browse and properties passed. Subscribe returned `SUBSCRIBE_UNSUPPORTED`. Read worked in both Write modes and same-value Write read back in enabled mode. |
+
+HTTP, gRPC and MCP retained their connection generation. The gRPC and MCP
+checks confirmed zero active DA groups at the end of each profile. The
+initial run passed HTTP and gRPC for the first profile and stopped during
+OPC UA OpenSecureChannel because the probe supplied a different policy URI
+from its configured listener. The passing run used the configured URI.
+[Initial run](https://github.com/jiind/opcda-access-adapter/actions/runs/46177815839),
+[passing run](https://github.com/jiind/opcda-access-adapter/actions/runs/46178104489)
 
 ## Recorded result: MCP stdio and OPC Foundation fixture
 

@@ -59,16 +59,12 @@ and refreshes it when a later Read or notification reports a change.
 | MCP stdio | Independent Python client on both architectures, including same-session recovery, explicit resubscription, and group release | Pinned fixture and one stdio client. [MCP results](validation/compatibility.md#recorded-result-mcp-stdio-and-opc-foundation-fixture) |
 | OPC UA shared ItemID | Two client handles receive initial, changed, and restored values from the same fixture item on both architectures. A repeated handle is refused in the same request | One writable scalar fixture item. [Subscription result](validation/compatibility.md#opc-ua-subscription-result) |
 | SAFEARRAY notifications | gRPC and MCP carried changed and restored vectors and two-dimensional Int32 arrays. OPC UA Publish carried zero-based arrays and returned `Bad_NotSupported` for nonzero lower bounds. Both architectures passed | [Array results](validation/compatibility.md#two-dimensional-arrays-and-signed-lower-bounds) |
+| Optional DA interfaces | Both architectures passed two profiles. Known ItemID Read and typed Write worked in both, and the frontends reported unavailable Browse, properties or callbacks explicitly | [Fixture results](validation/compatibility.md#recorded-result-optional-da-interfaces) |
 | Windows unit and ABI tests | Both architectures, memory layouts, VARIANT/BSTR/SAFEARRAY handling | Unit coverage is not source interoperability |
 
 [Compatibility evidence](validation/compatibility.md) records exact versions, commits,
 run links, resource deltas, and scenario limits. It remains the authority for
 executed compatibility claims.
-
-The Windows fixture exercises Browse and properties without the callback
-connection point. A separate fixture run retains callbacks while omitting the
-Browse and item-property interfaces. Both profiles exercise exact ItemID
-Read and typed Write.
 
 The [current Windows execution record](validation/compatibility.md#current-windows-execution-record)
 covers the baseline Graybox laptop and both OPC Foundation fixture jobs,
@@ -171,9 +167,8 @@ delivery, and restoration.
    [release checklist](operations/releasing.md#publishing).
 
 Further compatibility work includes more SAFEARRAY element types and shapes,
-more authorized vendor installations, sources without
-optional DA interfaces, and vendor-specific disconnect HRESULTs. UA Expert
-remains untested. Signed/encrypted UA policies,
+more authorized vendor installations, and vendor-specific disconnect
+HRESULTs. UA Expert remains untested. Signed/encrypted UA policies,
 new source protocols, storage, and a plugin framework are outside the current
 scope, not unfinished implementation phases.
 

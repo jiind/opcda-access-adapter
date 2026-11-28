@@ -78,6 +78,9 @@ refused once the cache filled. [Registration limit result](validation/compatibil
 
 The real-DA fixture's guided service checks verify both startup records after
 the Application Event Log record ID captured before installation.
+The service fixture exercises occupied-listener rollback, same-config retry,
+and duplicate service names for all three network frontends. It also checks
+preservation of an existing Event Log source.
 
 The Windows laptop reran the previously blocked builds and verified all four
 Graybox foreground frontends. Temporary services passed start, stop and

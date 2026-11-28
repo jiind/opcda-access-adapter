@@ -4,7 +4,7 @@
 
 | Evidence | Record |
 |---|---|
-| Current Windows execution | [2026-11-29 results](#current-windows-execution-record) |
+| Latest completed Windows runs | [2026-11-29 execution record](#current-windows-execution-record) |
 | SAFEARRAY round trips against the fixture | [Array result](#recorded-result-safearray-round-trips) |
 | Two-dimensional SAFEARRAYs with signed lower bounds | [Array shape result](#two-dimensional-arrays-and-signed-lower-bounds) |
 | Sources without optional DA interfaces | [Optional interface result](#recorded-result-optional-da-interfaces) |
@@ -12,6 +12,7 @@
 | Four frontends on the Windows Graybox installation | [2026-11-28 validation](#graybox-four-frontend-validation-on-2026-11-28) |
 | One installed third-party DA server | [Graybox result](#recorded-result-graybox-gray-simulator) |
 | Source-built DA fixture | [Fixture results](#recorded-result-opc-foundation-da-205a-fixture) |
+| Windows Service failed start and same-config retry | [Service rollback result](#windows-service-startup-rollback-and-retry) |
 | Two OPC UA MonitoredItems for the same DA ItemID | [Shared ItemID result](#opc-ua-subscription-result) |
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
@@ -20,28 +21,31 @@
 | Long-running Read resource bounds | [Soak result](#long-running-resource-result) |
 | Running another authorized test | [Procedure](#real-da-validation-procedure) |
 
-Each entry identifies its own revision and scope. Earlier results are historical
-evidence, not a claim that every later revision or vendor was tested.
+Each entry identifies the revision, environment, and scope of its execution.
 
 ## Current Windows execution record
 
-The initial 2026-11-29 KST laptop runs tested adapter revision
-`42c602d5659c390bdea8779090f55e85ab50e4fd`. Go tests, vet, and cross-builds
-for Windows 386 and amd64 passed with Go 1.26.0. The CI rerun for that revision
-passed Windows tests and builds on both architectures, release package checks,
-specification checks, and independent UA client interoperability.
-[CI rerun](https://github.com/jiind/opcda-access-adapter/actions/runs/46167370179/attempts/2)
+Updated 2026-11-29 KST. These are the latest completed runs for each
+environment. The sections below retain the earlier laptop results and their
+artifact hashes.
 
-The [latest Graybox run](#graybox-rerun-after-the-registration-fix) verified
-the registration fix and repeated the four frontend checks on the laptop.
+| Environment | Tested revision and architecture | Outcome and evidence |
+|---|---|---|
+| Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #269 head `907104e69e338f6800b08a6906e641adaf75f7b0`, checked out as PR merge `69de686bc6c9c2ababc6d055fee8617c2bd3fb79`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontends, DA outages and explicit resubscription, array shapes, optional DA interface cases, and service setup, rollback, and retry. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46179106775/job/141084403719), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46179106775/job/141084404008) |
+| PR #269 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46179106859) |
 
 ### Graybox on the Windows laptop
 
-Windows build `10.0.26300.10075` ran the operator-supplied x86 Graybox Gray
-Simulator file version `1.7.9.701`. The installed server matched SHA-256
+The initial runs on 2026-11-29 KST used adapter revision
+`42c602d5659c390bdea8779090f55e85ab50e4fd`, built with Go 1.26.0. Go tests,
+vet, Windows tests, and builds passed on the tested revision. Windows build
+`10.0.26300.10075` ran the operator-supplied x86 Graybox Gray Simulator file
+version `1.7.9.701`. The installed server matched SHA-256
 `D300C7BFE3B8F01A6ADDF08EC821D7626F75E792A7A50F6AF64CC35B030BC76B`.
 The transferred adapter hashes matched the local builds. Both architectures
 printed the expected revision with `--version`; the Graybox DA cases used 386.
+[CI rerun](https://github.com/jiind/opcda-access-adapter/actions/runs/46167370179/attempts/2)
 
 | Adapter architecture | SHA-256 |
 |---|---|
@@ -132,29 +136,32 @@ and Event Log sources. [App Control event reference](https://learn.microsoft.com
 
 ### OPC Foundation DA 2.05a fixture
 
-The source-built fixture pinned at `efe0d1d1` passed on Windows Server 2025
-for adapter 386 with the x86 source and amd64 with the x64 source. The
-run rebuilt the executable from the same adapter revision.
-[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46173483247/job/141066908681)
-[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46173483247/job/141066908963)
+The source-built fixture jobs rebuilt the adapter for each architecture and
+completed the non-destructive suite with three controlled source outage and
+recovery cycles and 200 soak Reads. The earlier fixture run for the initial
+laptop revision is also available.
+[Earlier 386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46173483247/job/141066908681),
+[earlier amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46173483247/job/141066908963)
 
 | Area | Observed on both architectures |
 |---|---|
-| HTTP and DA runtime | Root and nested Browse, ordered partial Device Read, default-disabled and strict typed Write, and source Write denial. One-dimensional `VT_I4` and `VT_BSTR` SAFEARRAYs changed and restored. Three source outage and recovery cycles and 200 soak Read iterations completed. |
-| gRPC | Unary operations and typed notifications passed. On one client connection, the old stream ended explicitly during a DA outage, the refused Write was absent after recovery, explicit resubscription delivered, and cancellation returned group count to zero. |
-| OPC UA | Session and address-space operations, ordered arrays, array Write refusal, and changed and restored array notifications passed. The analog item exposed `EURange` and observation of its percent deadband passed. DA outage handling discarded pending values and required explicit monitored-item creation before delivery resumed. |
-| MCP stdio | Tools, array round trips, and notifications passed. The same session handled an outage, discarded its invalidated group, refused Write without replay, and delivered after explicit resubscription. |
-| Setup and service | Registration-only detection, guided setup, and service-mode access through HTTP, gRPC and OPC UA passed under LocalService. Removal cleaned up the temporary registrations. |
+| HTTP and DA runtime | Root and nested Browse, ordered partial Device Read, default-disabled Write, strict typed Write, and source Write denial passed. The one-slot regression included both Read and same-value Write. The stability probe completed 5,000 sequential Reads and 3,200 mixed requests with overload recovery. |
+| gRPC | Unary operations and typed notifications passed. On one client connection, the old stream ended explicitly during a DA outage, the refused Write was absent after recovery, explicit resubscription delivered, and cancellation returned the group count to zero. |
+| OPC UA | Session and address-space operations, array Write refusal, changed and restored array notifications, and analog percent deadband passed. The Publish limit of one notification preserved pending delivery. DA outage handling discarded pending values and required explicit creation of monitored items before delivery resumed. |
+| MCP stdio | All nine tools ran with explicit source selection. Both Write modes passed. The same session discarded the group invalidated by a DA outage, refused Write without replay, and delivered after explicit resubscription. |
+| Array shapes | HTTP, gRPC, and MCP completed Read, Write, and restoration for `VT_I4` and `VT_BSTR` vectors and preserved two-dimensional `VT_I4` arrays with signed lower bounds. OPC UA delivered zero-based arrays and reported `Bad_NotSupported` for nonzero lower bounds. [Detailed result](#recorded-result-safearray-round-trips) |
+| Optional DA interfaces | Known ItemID Read and typed Write passed with and without Browse and property interfaces, and with the callback connection point absent. The frontends reported the corresponding capability errors. [Detailed result](#recorded-result-optional-da-interfaces) |
+| Setup and service | Registration-only detection, guided setup, and service-mode DA access under LocalService passed. HTTP, gRPC, and OPC UA also passed failed startup cleanup, same-config retry, duplicate refusal, and uninstall. [Detailed result](#windows-service-startup-rollback-and-retry) |
 
-The laptop rerun exercised disconnected startup diagnostics with an unregistered
-CLSID. The controlled source outage and reconnect results above used the
-fixture. Subscribe is outside the HTTP frontend's scope, and Windows Service
-mode is outside MCP stdio's scope. The OPC UA runs used `SecurityPolicy None`.
+### Result limits and outstanding coverage
 
-The later [array shape run](#two-dimensional-arrays-and-signed-lower-bounds)
-exercised native two-dimensional arrays through the same four frontends.
-The [optional interface run](#recorded-result-optional-da-interfaces) exercised
-known ItemIDs and capability errors with two independent fixture profiles.
+| Item | Recorded status |
+|---|---|
+| Graybox service-mode DA access | Temporary HTTP, gRPC, and OPC UA services passed lifecycle checks. The Graybox DA activation probe under the HTTP LocalService process returned `0x80070005`. |
+| Graybox on amd64 | The amd64 adapter printed `--version`. DA calls to the x86 Graybox installation used the 386 adapter. |
+| Disconnection and recovery | The laptop reported disconnected startup with an unregistered CLSID. The current controlled source outage and recovery cases ran on the fixture. |
+| Frontend applicability | HTTP has no Subscribe endpoint. MCP uses stdio and excludes Windows Service mode. OPC UA uses `SecurityPolicy None`. |
+| Local destructive review | Deferred. Its distinct release evidence is tracked in the [destructive review record](local-vm-destructive.md#execution-status). |
 
 ## Matrix
 
@@ -1214,6 +1221,26 @@ startup and DA connection separately. Uninstall removed each service and
 its Event Log source. A separate unit test passed with temporary Event Log
 write failures and verified that successful records were written once.
 [Fixture run](https://github.com/jiind/opcda-access-adapter/actions/runs/46143341751)
+
+### Windows Service startup rollback and retry
+
+On 2026-11-29 KST, PR #269 head
+`907104e69e338f6800b08a6906e641adaf75f7b0` passed these cases on Windows
+Server 2025 with both the 386/x86 and amd64/x64 adapter and fixture pairs.
+The harness reserved the chosen loopback ports for the installation attempts
+and used temporary service names and configuration files.
+[Fixture run](https://github.com/jiind/opcda-access-adapter/actions/runs/46179106775)
+
+| Scenario | Observed result on both architectures |
+|---|---|
+| Start with the selected port occupied | Guided setup for HTTP, gRPC, and OPC UA exited with code `1` and SCM startup status `win32=1 service=0`. It removed the attempted service and Event Log source registrations, kept the saved version 4 configuration, and left a port bind error in the Application Event Log. |
+| Retry after releasing the port | `service install` with the same name and configuration reached `Running` under `LocalService` with automatic startup. The file hash matched the saved configuration. Each frontend accessed the OPC Foundation DA server and recorded separate listener-started and DA-connected events. |
+| Retry again while the service is running | The duplicate name was refused with exit code `1`. The original PID, command line, account, startup type, and config file hash were preserved. |
+| Existing Event Log source during HTTP service installation | The installer refused the duplicate Event Log source with exit code `1`. The fixture's pre-existing registry key contents were preserved and the attempted service registration was removed. |
+| Uninstall after a successful retry | The service and its Event Log source were removed for all three frontends. |
+
+Both jobs emitted `SERVICE_STARTUP_ROLLBACK_PASS` for each applicable frontend,
+`SERVICE_EVENT_SOURCE_COLLISION_PASS`, and `REAL_DA_VALIDATION_PASS`.
 
 ## Real-DA validation procedure
 

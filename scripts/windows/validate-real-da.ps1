@@ -76,7 +76,11 @@ function Invoke-NativeProcess {
         [ValidateRange(1, 1800)]
         [int]$TimeoutSeconds = 30,
 
-        [string]$StandardInputText
+        [string]$StandardInputText,
+
+        [int]$ExpectedExitCode = 0,
+
+        [string]$ExpectedErrorPattern
     )
 
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
@@ -131,8 +135,11 @@ function Invoke-NativeProcess {
     if (-not [string]::IsNullOrWhiteSpace($errorText)) {
         Write-Host $errorText.TrimEnd()
     }
-    if ($process.ExitCode -ne 0) {
-        throw "$FilePath failed with exit code $($process.ExitCode)"
+    if ($process.ExitCode -ne $ExpectedExitCode) {
+        throw "$FilePath returned exit code $($process.ExitCode), expected $ExpectedExitCode"
+    }
+    if ($ExpectedErrorPattern -and $errorText -notmatch $ExpectedErrorPattern) {
+        throw "$FilePath did not report the expected startup error"
     }
 }
 
@@ -642,6 +649,21 @@ function Get-ApplicationLogRecordID {
     }
 }
 
+function Get-ApplicationProviderEvents {
+    param([string]$ProviderName, [long]$AfterRecordID)
+
+    # Query the recorded provider name even after its registration is removed.
+    $filter = "*[System[(EventRecordID > $AfterRecordID) and Provider[@Name='$ProviderName']]]"
+    try {
+        Get-WinEvent -LogName 'Application' -FilterXPath $filter -ErrorAction Stop
+    }
+    catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound,*') {
+            throw
+        }
+    }
+}
+
 function Wait-ServiceStartupEvents {
     param(
         [Parameter(Mandatory = $true)]
@@ -657,20 +679,9 @@ function Wait-ServiceStartupEvents {
         [int]$TimeoutSeconds = 60
     )
 
-    # Query recorded provider names directly. Classic service event sources
-    # can be registered or removed while their Application records remain.
-    $filter = "*[System[(EventRecordID > $AfterRecordID) and Provider[@Name='$ProviderName']]]"
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
-        try {
-            $events = @(Get-WinEvent -LogName 'Application' -FilterXPath $filter -ErrorAction Stop)
-        }
-        catch {
-            if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound,*') {
-                throw
-            }
-            $events = @()
-        }
+        $events = @(Get-ApplicationProviderEvents -ProviderName $ProviderName -AfterRecordID $AfterRecordID)
         $messages = @($events | Where-Object { $_.Properties.Count -gt 0 } | ForEach-Object { [string]$_.Properties[0].Value })
         $listenerSeen = @($messages -like "OPC DA Access Adapter $Frontend listener started on *").Count -gt 0
         $sourceSeen = @($messages -like 'OPC DA source connected (generation *)').Count -gt 0
@@ -682,6 +693,122 @@ function Wait-ServiceStartupEvents {
     } while ([DateTime]::UtcNow -lt $deadline)
     [Console]::WriteLine("SERVICE_STARTUP_EVENT_CHECK frontend=$Frontend records=$($events.Count) listener=$listenerSeen sourceConnected=$sourceSeen")
     return $false
+}
+
+function Assert-ServiceRegistrationAbsent {
+    param([string]$ServiceName)
+
+    Assert-True ($null -eq (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) "Windows Service $ServiceName remained registered"
+    $eventSource = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$ServiceName"
+    Assert-True (-not (Test-Path -LiteralPath $eventSource)) "Event Log source $ServiceName remained registered"
+}
+
+function Remove-OwnedFixtureService {
+    param([string]$ServiceName)
+
+    try {
+        if ($null -ne (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+            Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
+                'service', 'uninstall', '--name', $ServiceName
+            ) -TimeoutSeconds 60
+        }
+        $eventSource = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$ServiceName"
+        if (Test-Path -LiteralPath $eventSource) {
+            Remove-Item -LiteralPath $eventSource
+        }
+    }
+    catch {
+        Write-Warning "fixture service cleanup failed for $ServiceName ($($_.Exception.Message))"
+    }
+}
+
+function Test-ServiceEventSourceCollision {
+    param([string]$ServiceName, [string]$ConfigPath)
+
+    Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
+    $eventSource = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$ServiceName"
+    $marker = 'fixture-owned-source'
+    New-Item -Path $eventSource | Out-Null
+    try {
+        New-ItemProperty -LiteralPath $eventSource -Name 'FixtureMarker' -PropertyType String -Value $marker | Out-Null
+        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
+            'service', 'install', '--config', $ConfigPath, '--name', $ServiceName
+        ) -TimeoutSeconds 60 -ExpectedExitCode 1 -ExpectedErrorPattern 'install Windows Event Log source.*already exists'
+        Assert-True ($null -eq (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) 'Event Log conflict left a service registration'
+        $sourceKey = Get-Item -LiteralPath $eventSource
+        try {
+            Assert-True ($sourceKey.GetValueNames().Count -eq 1 -and $sourceKey.GetValue('FixtureMarker') -ceq $marker) 'Event Log conflict changed the existing source'
+        }
+        finally {
+            $sourceKey.Close()
+        }
+        Write-Host "SERVICE_EVENT_SOURCE_COLLISION_PASS arch=$AdapterArch originalSourcePreserved=true serviceRolledBack=true"
+    }
+    finally {
+        Remove-OwnedFixtureService -ServiceName $ServiceName
+    }
+    Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
+}
+
+function Install-GuidedServiceAfterBindFailure {
+    param(
+        [string]$Frontend,
+        [string]$ServiceName,
+        [int]$Port,
+        [string]$ConfigPath,
+        [string[]]$SetupArguments,
+        [string]$Answers
+    )
+
+    $address = "127.0.0.1:$Port"
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+    $listener.ExclusiveAddressUse = $true
+    try {
+        $listener.Start()
+        $failedCheckpoint = Get-ApplicationLogRecordID
+        $expectedFailure = @{
+            FilePath = $script:AdapterExecutable
+            ArgumentList = $SetupArguments
+            StandardInputText = $Answers
+            TimeoutSeconds = 60
+            ExpectedExitCode = 1
+            ExpectedErrorPattern = 'wait for Windows Service startup|start Windows Service'
+        }
+        Invoke-NativeProcess @expectedFailure
+        Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
+        Assert-True (Test-Path -LiteralPath $ConfigPath -PathType Leaf) 'failed startup discarded the saved configuration'
+        $configHash = (Get-FileHash -LiteralPath $ConfigPath -Algorithm SHA256).Hash
+    }
+    finally {
+        $listener.Stop()
+    }
+
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $failureEvents = @(Get-ApplicationProviderEvents -ProviderName $ServiceName -AfterRecordID $failedCheckpoint | Where-Object {
+            $_.Level -eq 2 -and $_.Properties.Count -gt 0 -and $_.Properties[0].Value -like "start adapter: listen on ${address}: *"
+        })
+        if ($failureEvents.Count -gt 0) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    Assert-True ($failureEvents.Count -gt 0) 'failed startup did not preserve the bind error in the Application Event Log'
+
+    if ($Frontend -eq 'http') {
+        Test-ServiceEventSourceCollision -ServiceName "${ServiceName}Log" -ConfigPath $ConfigPath
+    }
+    $eventCheckpoint = Get-ApplicationLogRecordID
+    $install = @('service', 'install', '--config', $ConfigPath, '--name', $ServiceName)
+    Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList $install -TimeoutSeconds 60
+    $first = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
+    Assert-True ($null -ne $first -and $first.State -ceq 'Running' -and $first.ProcessId -gt 0) 'retried service did not enter Running'
+    Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList $install -TimeoutSeconds 60 -ExpectedExitCode 1 -ExpectedErrorPattern 'Windows Service .* already exists'
+    $after = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
+    Assert-True ($null -ne $after -and $after.State -ceq 'Running' -and $after.ProcessId -eq $first.ProcessId -and
+        $after.PathName -ceq $first.PathName -and $after.StartName -ceq $first.StartName -and
+        $after.StartMode -ceq $first.StartMode) 'duplicate install changed the running service'
+    Assert-True ((Get-FileHash -LiteralPath $ConfigPath -Algorithm SHA256).Hash -ceq $configHash) 'service install changed the saved configuration'
+    Write-Host "SERVICE_STARTUP_ROLLBACK_PASS arch=$AdapterArch frontend=$Frontend listenerConflict=true errorRecord=true registrationCleaned=true sameConfigRetry=true duplicateRefused=true"
+    return $eventCheckpoint
 }
 
 function Stop-ServerProcesses {
@@ -748,19 +875,28 @@ function Test-GuidedSetupWindowsService {
     Assert-True ($selectedIndex -ge 0) 'guided setup fixture candidate index was not found'
 
     $script:GuidedServiceName = "OPCDAAccessAdapterFixture$AdapterArch"
+    Assert-ServiceRegistrationAbsent -ServiceName $script:GuidedServiceName
     $script:GuidedConfigDirectory = Join-Path $env:ProgramData "OPCDAAccessAdapterValidation-$AdapterArch-$PID"
     New-Item -ItemType Directory -Path $script:GuidedConfigDirectory | Out-Null
     $script:GuidedConfigPath = Join-Path $script:GuidedConfigDirectory 'adapter.json'
     $guidedPort = if ($AdapterArch -eq '386') { 18081 } else { 18082 }
     $answers = "$($selectedIndex + 1)`r`n1`r`n2`r`ny`r`n"
     try {
-        $eventCheckpoint = Get-ApplicationLogRecordID
-        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
+        $setupArguments = @(
             'setup',
             '--config', $script:GuidedConfigPath,
             '--listen', "127.0.0.1:$guidedPort",
             '--service-name', $script:GuidedServiceName
-        ) -TimeoutSeconds 60 -StandardInputText $answers
+        )
+        $startup = @{
+            Frontend = 'http'
+            ServiceName = $script:GuidedServiceName
+            Port = $guidedPort
+            ConfigPath = $script:GuidedConfigPath
+            SetupArguments = $setupArguments
+            Answers = $answers
+        }
+        $eventCheckpoint = Install-GuidedServiceAfterBindFailure @startup
 
         $guidedConfig = Get-Content -LiteralPath $script:GuidedConfigPath -Raw | ConvertFrom-Json
         Assert-True ($guidedConfig.version -eq $script:ConfigFileVersion) `
@@ -796,24 +932,12 @@ function Test-GuidedSetupWindowsService {
         Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
             'service', 'uninstall', '--name', $script:GuidedServiceName
         ) -TimeoutSeconds 60
-        Assert-True ($null -eq (Get-Service -Name $script:GuidedServiceName -ErrorAction SilentlyContinue)) `
-            'guided service still existed after uninstall'
-        Assert-True (-not (Test-Path -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$($script:GuidedServiceName)")) `
-            'guided service Event Log source remained after uninstall'
+        Assert-ServiceRegistrationAbsent -ServiceName $script:GuidedServiceName
         Stop-ServerProcesses
-        Write-Host "GUIDED_SETUP_SERVICE_PASS arch=$AdapterArch account=LocalService configVersion=2 source=exact-clsid frontend=http writeEnabled=false"
+        Write-Host "GUIDED_SETUP_SERVICE_PASS arch=$AdapterArch account=LocalService configVersion=$($script:ConfigFileVersion) source=exact-clsid frontend=http writeEnabled=false"
     }
     finally {
-        if ($null -ne (Get-Service -Name $script:GuidedServiceName -ErrorAction SilentlyContinue)) {
-            try {
-                Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
-                    'service', 'uninstall', '--name', $script:GuidedServiceName
-                ) -TimeoutSeconds 60
-            }
-            catch {
-                Write-Warning "guided service cleanup failed: $($_.Exception.Message)"
-            }
-        }
+        Remove-OwnedFixtureService -ServiceName $script:GuidedServiceName
         Stop-ServerProcesses
         if (Test-Path -LiteralPath $script:GuidedConfigDirectory) {
             Remove-Item -LiteralPath $script:GuidedConfigDirectory -Recurse -Force
@@ -840,19 +964,22 @@ function Test-GuidedSetupWindowsServiceForFrontend {
 
     $label = $Frontend.ToUpperInvariant()
     $serviceName = "OPCDAAccessAdapter${label}Fixture$AdapterArch"
+    Assert-ServiceRegistrationAbsent -ServiceName $serviceName
     $configDirectory = Join-Path $env:ProgramData "OPCDAAccessAdapter${label}Validation-$AdapterArch-$PID"
     $configPath = Join-Path $configDirectory 'adapter.json'
     $portOffset = if ($AdapterArch -eq '386') { 0 } else { 1 }
     if ($Frontend -eq 'grpc') {
         $choice = 2
-        $listenAddress = "127.0.0.1:$(18551 + $portOffset)"
+        $port = 18551 + $portOffset
+        $listenAddress = "127.0.0.1:$port"
         $setupOptions = @('--grpc-listen', $listenAddress)
         $probe = $script:GRPCProbeExecutable
         $probeOptions = @('-address', $listenAddress, '-expected-clsid', $expectedCLSID)
     }
     else {
         $choice = 3
-        $listenAddress = "127.0.0.1:$(18753 + $portOffset)"
+        $port = 18753 + $portOffset
+        $listenAddress = "127.0.0.1:$port"
         $endpoint = "opc.tcp://$listenAddress"
         $policy = 'http://opcfoundation.org/UA/SecurityPolicy#None'
         $setupOptions = @(
@@ -870,9 +997,16 @@ function Test-GuidedSetupWindowsServiceForFrontend {
     $answers = "$($selectedIndex + 1)`r`n$choice`r`n2`r`ny`r`n"
     New-Item -ItemType Directory -Path $configDirectory | Out-Null
     try {
-        $eventCheckpoint = Get-ApplicationLogRecordID
         $setupArguments = @('setup', '--config', $configPath, '--service-name', $serviceName) + $setupOptions
-        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList $setupArguments -TimeoutSeconds 60 -StandardInputText $answers
+        $startup = @{
+            Frontend = $Frontend
+            ServiceName = $serviceName
+            Port = $port
+            ConfigPath = $configPath
+            SetupArguments = $setupArguments
+            Answers = $answers
+        }
+        $eventCheckpoint = Install-GuidedServiceAfterBindFailure @startup
 
         $guidedConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
         Assert-True ($guidedConfig.version -eq $script:ConfigFileVersion) "$Frontend guided config version was not $($script:ConfigFileVersion)"
@@ -899,22 +1033,11 @@ function Test-GuidedSetupWindowsServiceForFrontend {
         Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
             'service', 'uninstall', '--name', $serviceName
         ) -TimeoutSeconds 60
-        Assert-True ($null -eq (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) "$Frontend guided service still existed after uninstall"
-        $eventSource = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$serviceName"
-        Assert-True (-not (Test-Path -LiteralPath $eventSource)) "$Frontend guided service Event Log source remained after uninstall"
+        Assert-ServiceRegistrationAbsent -ServiceName $serviceName
         Write-Host "GUIDED_SETUP_${label}_SERVICE_PASS arch=$AdapterArch account=LocalService configVersion=$($script:ConfigFileVersion) source=exact-clsid frontend=$Frontend writeEnabled=false"
     }
     finally {
-        if ($null -ne (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) {
-            try {
-                Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @(
-                    'service', 'uninstall', '--name', $serviceName
-                ) -TimeoutSeconds 60
-            }
-            catch {
-                Write-Warning "$Frontend guided service cleanup failed: $($_.Exception.Message)"
-            }
-        }
+        Remove-OwnedFixtureService -ServiceName $serviceName
         Stop-ServerProcesses
         if (Test-Path -LiteralPath $configDirectory) {
             Remove-Item -LiteralPath $configDirectory -Recurse -Force

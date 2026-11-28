@@ -32,8 +32,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #269 head `907104e69e338f6800b08a6906e641adaf75f7b0`, checked out as PR merge `69de686bc6c9c2ababc6d055fee8617c2bd3fb79`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontends, DA outages and explicit resubscription, array shapes, optional DA interface cases, and service setup, rollback, and retry. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46179106775/job/141084403719), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46179106775/job/141084404008) |
-| PR #269 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46179106859) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #270 head `2fd9a19d23fd266c363f2a9cd08bef95788ad67c`, checked out as PR merge `38ab457001061c021090158a28e75513e545d187`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontends, DA outages and explicit resubscription, array shapes, optional DA interface cases, and service diagnostics, rollback, and retry. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132226/job/141087594937), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132226/job/141087594760) |
+| PR #270 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132230) |
 
 ### Graybox on the Windows laptop
 
@@ -151,7 +151,7 @@ laptop revision is also available.
 | MCP stdio | All nine tools ran with explicit source selection. Both Write modes passed. The same session discarded the group invalidated by a DA outage, refused Write without replay, and delivered after explicit resubscription. |
 | Array shapes | HTTP, gRPC, and MCP completed Read, Write, and restoration for `VT_I4` and `VT_BSTR` vectors and preserved two-dimensional `VT_I4` arrays with signed lower bounds. OPC UA delivered zero-based arrays and reported `Bad_NotSupported` for nonzero lower bounds. [Detailed result](#recorded-result-safearray-round-trips) |
 | Optional DA interfaces | Known ItemID Read and typed Write passed with and without Browse and property interfaces, and with the callback connection point absent. The frontends reported the corresponding capability errors. [Detailed result](#recorded-result-optional-da-interfaces) |
-| Setup and service | Registration-only detection, guided setup, and service-mode DA access under LocalService passed. HTTP, gRPC, and OPC UA also passed failed startup cleanup, same-config retry, duplicate refusal, and uninstall. [Detailed result](#windows-service-startup-rollback-and-retry) |
+| Setup and service | Registration-only detection, guided setup, and service-mode DA access under LocalService passed. Both setup and direct installation showed the native bind error for HTTP, gRPC, and OPC UA. Failed startup cleanup, same-config retry, duplicate refusal, and uninstall passed. [Detailed result](#windows-service-startup-rollback-and-retry) |
 
 ### Result limits and outstanding coverage
 
@@ -1241,6 +1241,16 @@ and used temporary service names and configuration files.
 
 Both jobs emitted `SERVICE_STARTUP_ROLLBACK_PASS` for each applicable frontend,
 `SERVICE_EVENT_SOURCE_COLLISION_PASS`, and `REAL_DA_VALIDATION_PASS`.
+
+PR #270 head `2fd9a19d23fd266c363f2a9cd08bef95788ad67c` repeated the
+occupied-port cases on both architectures with guided setup and direct
+`service install`. All 12 attempts exited with code `1` and printed the
+selected frontend, loopback address and port, Winsock `10048`
+(`WSAEADDRINUSE`), and the Application Event Log source. Each frontend
+recorded both bind errors in the log, removed the attempted registrations,
+and passed a retry with the original configuration after the port was freed.
+[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132226/job/141087594937),
+[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132226/job/141087594760)
 
 ## Real-DA validation procedure
 

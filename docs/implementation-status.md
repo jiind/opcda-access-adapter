@@ -67,20 +67,20 @@ run links, resource deltas, and scenario limits. It remains the authority for
 executed compatibility claims.
 
 The [current Windows execution record](validation/compatibility.md#current-windows-execution-record)
-covers the baseline Graybox laptop and both OPC Foundation fixture jobs,
-as well as the later Graybox rerun. The instrumented Graybox run reproduced
-an MCP probe assertion when the source began returning different Quality,
-timestamp and HRESULT metadata through both MCP and HTTP. The corrected
-comparison passed all nine MCP tools in both Write modes. The later rerun
-also verified the registration fix. A failed ItemID kept its native HRESULT,
-both copies of the valid item succeeded in the same Read, and a new item was
-refused once the cache filled. [Registration limit result](validation/compatibility.md#registration-limit-with-a-mixed-device-read)
+lists the tested revisions, artifact hashes, and workflow runs for the Graybox
+laptop and the two-architecture OPC Foundation fixture. The Graybox rerun
+passed all four foreground frontends and the one-slot Read regression. A
+failed ItemID kept its native HRESULT, both copies of the valid item succeeded,
+and a new item was refused once the cache filled. The record also captures
+the earlier MCP probe assertion and the matching Quality, timestamp presence,
+and HRESULT observations from HTTP and MCP.
 
 The real-DA fixture's guided service checks verify both startup records after
-the Application Event Log record ID captured before installation.
-The service fixture exercises occupied-listener rollback, same-config retry,
-and duplicate service names for all three network frontends. It also checks
-preservation of an existing Event Log source.
+the Application Event Log record ID captured before installation. The 386 and
+amd64 jobs passed occupied-listener rollback, same-config retry, and duplicate
+service-name refusal for HTTP, gRPC, and OPC UA. The HTTP case also verified
+that an existing Event Log source survived a failed installation.
+[Service rollback result](validation/compatibility.md#windows-service-startup-rollback-and-retry)
 
 The Windows laptop reran the previously blocked builds and verified all four
 Graybox foreground frontends. Temporary services passed start, stop and

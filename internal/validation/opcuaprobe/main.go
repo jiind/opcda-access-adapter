@@ -41,6 +41,7 @@ func main() {
 	endpointURL := flag.String("endpoint-url", "", "endpoint URL the server publishes")
 	policyURI := flag.String("security-policy-uri", "", "expected SecurityPolicy URI")
 	verifyHelloResource := flag.Bool("verify-hello-resource", false, "verify Hello refusals and connect using the dial address in Hello")
+	verifySessionResponseLimit := flag.Bool("verify-session-response-limit", false, "verify response limits with the real DA fixture")
 	writeEnabled := flag.Bool("write-enabled", false,
 		"expect Write to be enabled and drive the subscription change scenario")
 	arrayFixture := flag.Bool("array-fixture", false, "verify the real DA fixture's array items")
@@ -54,9 +55,9 @@ func main() {
 	if flag.NArg() != 0 || *endpointURL == "" || *policyURI == "" ||
 		*timeout <= 0 || *timeout > maximumProbeTimeout || (!*arrayFixture && *arrayWriterURL != "") ||
 		(*reconnectSignals != "" && (!*arrayFixture || !*writeEnabled)) || (*analogFixture && !*writeEnabled) ||
-		(profile != "" && (!profile.Valid() || !*writeEnabled || *arrayFixture || *analogFixture || *reconnectSignals != "")) {
+		(profile != "" && (!profile.Valid() || !*writeEnabled || *arrayFixture || *analogFixture || *verifySessionResponseLimit || *reconnectSignals != "")) {
 		fmt.Fprintln(os.Stderr,
-			"usage: opcuaprobe -address HOST:PORT -endpoint-url URL -security-policy-uri URI [-verify-hello-resource] [-write-enabled] [-array-fixture] [-analog-fixture] [-array-writer-url URL] [-reconnect-signals DIR] [-optional-interfaces PROFILE] [-timeout DURATION]")
+			"usage: opcuaprobe -address HOST:PORT -endpoint-url URL -security-policy-uri URI [-verify-hello-resource] [-verify-session-response-limit] [-write-enabled] [-array-fixture] [-analog-fixture] [-array-writer-url URL] [-reconnect-signals DIR] [-optional-interfaces PROFILE] [-timeout DURATION]")
 		os.Exit(2)
 	}
 
@@ -71,7 +72,7 @@ func main() {
 		}
 		helloURL = alias
 	}
-	if err := run(ctx, *address, *endpointURL, helloURL, *policyURI, *writeEnabled, *arrayFixture, *analogFixture, *arrayWriterURL, *reconnectSignals, profile); err != nil {
+	if err := run(ctx, *address, *endpointURL, helloURL, *policyURI, *writeEnabled, *arrayFixture, *analogFixture, *verifySessionResponseLimit, *arrayWriterURL, *reconnectSignals, profile); err != nil {
 		fmt.Fprintf(os.Stderr, "OPCUA_REAL_DA_FAIL %v\n", err)
 		os.Exit(1)
 	}
@@ -111,7 +112,7 @@ type client struct {
 	policyURI string
 }
 
-func run(ctx context.Context, address, endpointURL, helloURL, policyURI string, writeEnabled, arrayFixture, analogFixture bool,
+func run(ctx context.Context, address, endpointURL, helloURL, policyURI string, writeEnabled, arrayFixture, analogFixture, verifySessionResponseLimit bool,
 	arrayWriterURL, reconnectSignals string, profile fixture.OptionalInterfaceProfile) error {
 	deadline, _ := ctx.Deadline()
 	conn, err := dialWhenReady(ctx, address)
@@ -184,7 +185,7 @@ func run(ctx context.Context, address, endpointURL, helloURL, policyURI string, 
 	fmt.Printf("opcua endpoint verified discoveryURL=true securityMode=None securityLevel=%d certificate=absent\n",
 		endpoint.SecurityLevel)
 
-	session, err := c.createSession(token, endpointURL)
+	session, err := c.createSession(token, endpointURL, 0)
 	if err != nil {
 		return err
 	}
@@ -219,6 +220,11 @@ func run(ctx context.Context, address, endpointURL, helloURL, policyURI string, 
 
 	if err := c.readItem(token, session, items[0]); err != nil {
 		return err
+	}
+	if verifySessionResponseLimit {
+		if err := c.validateSessionResponseLimit(token, endpointURL, session, items); err != nil {
+			return err
+		}
 	}
 	if arrayFixture {
 		if err := c.validateFixtureArrays(token, session, items, writeEnabled); err != nil {
@@ -1134,6 +1140,14 @@ func appendUInt32(data []byte, value uint32) []byte {
 	return append(data, byte(value), byte(value>>8), byte(value>>16), byte(value>>24))
 }
 
+type serviceFaultError struct {
+	header opcua.ResponseHeader
+}
+
+func (e *serviceFaultError) Error() string {
+	return fmt.Sprintf("the service faulted with %s", e.header.ServiceResult.Hex())
+}
+
 // call sends a MSG and returns the response service identifier and decoder.
 func (c *client) call(token opcua.ChannelSecurityToken, requestID uint32, serviceBody []byte) (uint32, *opcua.Decoder, error) {
 	frame := appendUInt32(nil, token.SecureChannelID)
@@ -1145,11 +1159,15 @@ func (c *client) call(token opcua.ChannelSecurityToken, requestID uint32, servic
 	if err := c.send(opcua.MessageTypeSecure, frame); err != nil {
 		return 0, nil, err
 	}
-	_, response, err := c.receive()
+	header, response, err := c.receive()
 	if err != nil {
 		return 0, nil, err
 	}
-	decoder, err := opcua.NewDecoder(response[8+opcua.SequenceHeaderSize:], c.limits)
+	const serviceOffset = 8 + opcua.SequenceHeaderSize
+	if header.Type != opcua.MessageTypeSecure || len(response) < serviceOffset {
+		return 0, nil, fmt.Errorf("the service reply was not a complete MSG")
+	}
+	decoder, err := opcua.NewDecoder(response[serviceOffset:], c.limits)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1162,7 +1180,7 @@ func (c *client) call(token opcua.ChannelSecurityToken, requestID uint32, servic
 		if headerErr != nil {
 			return 0, nil, headerErr
 		}
-		return 0, nil, fmt.Errorf("the service faulted with %s", header.ServiceResult.Hex())
+		return 0, nil, &serviceFaultError{header: header}
 	}
 	return identifier, decoder, nil
 }
@@ -1206,7 +1224,7 @@ func (c *client) getEndpoints(token opcua.ChannelSecurityToken, endpointURL stri
 	return response.Endpoints, nil
 }
 
-func (c *client) createSession(token opcua.ChannelSecurityToken, endpointURL string) (opcua.NodeID, error) {
+func (c *client) createSession(token opcua.ChannelSecurityToken, endpointURL string, maxResponseMessageSize uint32) (opcua.NodeID, error) {
 	nonce := make([]byte, opcua.MinNonceBytes)
 	for index := range nonce {
 		nonce[index] = byte(index + 1)
@@ -1221,6 +1239,7 @@ func (c *client) createSession(token opcua.ChannelSecurityToken, endpointURL str
 		SessionName:             "opcuaprobe",
 		ClientNonce:             nonce,
 		RequestedSessionTimeout: 60_000,
+		MaxResponseMessageSize:  maxResponseMessageSize,
 	})
 	serviceBody, err := encoder.Bytes()
 	if err != nil {

@@ -117,6 +117,8 @@ type Encoder struct {
 	limits BinaryLimits
 	depth  int
 	err    error
+	// Set only for a service response governed by CreateSession.
+	maxResponseMessageSize uint32
 }
 
 func NewEncoder(limits BinaryLimits) (*Encoder, error) {
@@ -148,11 +150,24 @@ func (e *Encoder) write(data []byte) {
 	if e.err != nil {
 		return
 	}
-	if len(e.buffer)+len(data) > e.limits.MaxMessageBytes {
+	size := uint64(len(e.buffer)) + uint64(len(data))
+	if err := e.checkResponseSize(size); err != nil {
+		e.fail(err)
+		return
+	}
+	if size > uint64(e.limits.MaxMessageBytes) {
 		e.fail(limitsError("encoded message exceeds the %d byte limit", e.limits.MaxMessageBytes))
 		return
 	}
 	e.buffer = append(e.buffer, data...)
+}
+
+func (e *Encoder) checkResponseSize(size uint64) error {
+	if e.maxResponseMessageSize != 0 && size > uint64(e.maxResponseMessageSize) {
+		return uacpError(StatusBadResponseTooLarge, "the response exceeds the session's %d byte limit",
+			e.maxResponseMessageSize)
+	}
+	return nil
 }
 
 // WriteBoolean follows OPC 10000-6 5.2.2.1: encoders shall use 1 for true.

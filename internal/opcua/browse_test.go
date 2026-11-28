@@ -958,9 +958,9 @@ func TestANewRequestFreesTheSessionsOldestPoint(t *testing.T) {
 	}
 
 	first := browse(channelEpoch)
-	second := browse(channelEpoch.Add(time.Second))
-	// The third request is over the limit, so the first point is freed for it.
-	third := browse(channelEpoch.Add(2 * time.Second))
+	second := browse(channelEpoch)
+	// All requests can share a clock tick. The third still frees the first.
+	third := browse(channelEpoch)
 	if service.ContinuationPointCount() != 2 {
 		t.Fatalf("points held = %d, want the session's limit", service.ContinuationPointCount())
 	}

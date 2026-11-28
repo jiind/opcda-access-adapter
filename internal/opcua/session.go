@@ -506,12 +506,13 @@ type Session struct {
 	// rather than assumed from the endpoint. Only one endpoint is served
 	// today, but assuming that here would silently stop being true the moment
 	// a second one is.
-	security     SessionSecurity
-	Name         string
-	timeout      time.Duration
-	CreatedAt    time.Time
-	LastActivity time.Time
-	Activated    bool
+	security               SessionSecurity
+	Name                   string
+	timeout                time.Duration
+	maxResponseMessageSize uint32
+	CreatedAt              time.Time
+	LastActivity           time.Time
+	Activated              bool
 
 	// ended is closed when the session is terminated, so a request still in
 	// flight learns of it instead of running on against a session that is
@@ -547,11 +548,12 @@ type SessionInfo struct {
 	AuthenticationToken NodeID
 	// CreatedOnChannel never changes; BoundChannel is the channel currently
 	// permitted to use the session, which ActivateSession may move.
-	CreatedOnChannel uint32
-	BoundChannel     uint32
-	Name             string
-	Timeout          float64
-	Activated        bool
+	CreatedOnChannel       uint32
+	BoundChannel           uint32
+	Name                   string
+	Timeout                float64
+	MaxResponseMessageSize uint32
+	Activated              bool
 }
 
 // Key identifies the session a subscription belongs to.
@@ -561,13 +563,14 @@ func (info SessionInfo) Key() string { return string(info.AuthenticationToken.Op
 // held.
 func (s *Session) snapshot() SessionInfo {
 	return SessionInfo{
-		ID:                  s.ID,
-		AuthenticationToken: s.AuthenticationToken,
-		CreatedOnChannel:    s.CreatedOnChannel,
-		BoundChannel:        s.BoundChannel,
-		Name:                s.Name,
-		Timeout:             float64(s.timeout) / float64(time.Millisecond),
-		Activated:           s.Activated,
+		ID:                     s.ID,
+		AuthenticationToken:    s.AuthenticationToken,
+		CreatedOnChannel:       s.CreatedOnChannel,
+		BoundChannel:           s.BoundChannel,
+		Name:                   s.Name,
+		Timeout:                float64(s.timeout) / float64(time.Millisecond),
+		MaxResponseMessageSize: s.maxResponseMessageSize,
+		Activated:              s.Activated,
 	}
 }
 
@@ -695,16 +698,17 @@ func (r *SessionRegistry) Create(channelID uint32, security SessionSecurity, req
 	}
 	r.nextID++
 	session := &Session{
-		ended:               make(chan struct{}),
-		ID:                  NumericNodeID(1, r.nextID),
-		AuthenticationToken: NodeID{Namespace: 1, Type: NodeIDTypeOpaque, Opaque: tokenBytes},
-		CreatedOnChannel:    channelID,
-		BoundChannel:        channelID,
-		security:            security,
-		Name:                request.SessionName,
-		timeout:             r.limits.reviseTimeout(request.RequestedSessionTimeout),
-		CreatedAt:           now,
-		LastActivity:        now,
+		ended:                  make(chan struct{}),
+		ID:                     NumericNodeID(1, r.nextID),
+		AuthenticationToken:    NodeID{Namespace: 1, Type: NodeIDTypeOpaque, Opaque: tokenBytes},
+		CreatedOnChannel:       channelID,
+		BoundChannel:           channelID,
+		security:               security,
+		Name:                   request.SessionName,
+		timeout:                r.limits.reviseTimeout(request.RequestedSessionTimeout),
+		maxResponseMessageSize: request.MaxResponseMessageSize,
+		CreatedAt:              now,
+		LastActivity:           now,
 	}
 	r.sessions[string(tokenBytes)] = session
 	return session.snapshot(), serverNonce, nil

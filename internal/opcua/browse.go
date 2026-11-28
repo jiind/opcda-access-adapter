@@ -2,7 +2,6 @@ package opcua
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"sync"
@@ -462,6 +461,7 @@ func (limits BrowseLimits) ValidateForConfiguration() error { return limits.vali
 type continuation struct {
 	remaining []ReferenceDescription
 	createdAt time.Time
+	order     uint64
 	// session owns this point. Clause 5.9.3.1: "the BrowseNext shall be
 	// submitted on the same Session that was used to submit the Browse or
 	// BrowseNext that is being continued", and 7.9 has points released when
@@ -485,8 +485,9 @@ type BrowseService struct {
 	// exist.
 	populator *Populator
 
-	mu     sync.Mutex
-	points map[string]*continuation
+	mu             sync.Mutex
+	points         map[string]*continuation
+	nextPointOrder uint64
 }
 
 func NewBrowseService(space *AddressSpace, limits BrowseLimits) (*BrowseService, error) {
@@ -504,6 +505,10 @@ func (s *BrowseService) AttachPopulator(populator *Populator) { s.populator = po
 // the size and order of nodesToBrowse, so a per-node failure occupies its slot
 // rather than shortening the list.
 func (s *BrowseService) Browse(ctx context.Context, session string, request BrowseRequest, now time.Time) (BrowseResponse, error) {
+	return s.browse(ctx, session, request, now, nil)
+}
+
+func (s *BrowseService) browse(ctx context.Context, session string, request BrowseRequest, now time.Time, encode func(BrowseResponse) error) (BrowseResponse, error) {
 	if len(request.NodesToBrowse) == 0 {
 		return BrowseResponse{}, uacpError(StatusBadNothingToDo, "the browse request named no nodes")
 	}
@@ -525,6 +530,7 @@ func (s *BrowseService) Browse(ctx context.Context, session string, request Brow
 	}
 
 	results := make([]BrowseResult, 0, len(request.NodesToBrowse))
+	newPoints := 0
 	for _, description := range request.NodesToBrowse {
 		// The branch is filled from the source before it is read, so a client
 		// sees the source's current contents rather than a stale snapshot. A
@@ -534,16 +540,54 @@ func (s *BrowseService) Browse(ctx context.Context, session string, request Brow
 			results = append(results, BrowseResult{StatusCode: statusForPopulationError(err)})
 			continue
 		}
-		results = append(results, s.browseNode(session, description, maximum, now))
+		result := s.browseNode(description)
+		if len(result.References) > maximum {
+			// Only retain the reference tails that could receive a continuation
+			// point. The number of nodes in this request can exceed that bound.
+			if newPoints == s.limits.MaxContinuationPoints {
+				results = append(results, BrowseResult{StatusCode: StatusBadNoContinuationPoints})
+				continue
+			}
+			point, err := randomBytes(16)
+			if err != nil {
+				results = append(results, BrowseResult{StatusCode: statusForPopulationError(err)})
+				continue
+			}
+			result.ContinuationPoint = point
+			newPoints++
+		}
+		results = append(results, result)
 	}
-	return BrowseResponse{
+	response := BrowseResponse{
 		Header: ResponseHeader{
 			Timestamp: now, RequestHandle: request.Header.RequestHandle,
 			ServiceResult: StatusGood, AdditionalHeader: NullExtensionObject(),
 		},
 		Results:     results,
 		Diagnostics: []DiagnosticInfo{},
-	}, nil
+	}
+	finish := func() error {
+		if encode != nil {
+			return encode(response)
+		}
+		return nil
+	}
+	if newPoints == 0 {
+		return response, finish()
+	}
+	err := s.updateContinuations(session, now, encode != nil, func() error {
+		s.makeContinuationRoomLocked(session, newPoints)
+		for index := range results {
+			result := &results[index]
+			if len(result.ContinuationPoint) == 0 {
+				continue
+			}
+			s.storeContinuationLocked(session, result.ContinuationPoint, result.References[maximum:], maximum, now)
+			result.References = result.References[:maximum]
+		}
+		return finish()
+	})
+	return response, err
 }
 
 // ensurePopulated fills the branch a node stands for. Only the source folder
@@ -579,7 +623,7 @@ func statusForPopulationError(err error) StatusCode {
 	return statusForRuntimeError(err)
 }
 
-func (s *BrowseService) browseNode(session string, description BrowseDescription, maximum int, now time.Time) BrowseResult {
+func (s *BrowseService) browseNode(description BrowseDescription) BrowseResult {
 	// Table 112's INVALID and anything outside the enumeration alike: neither
 	// names a direction to browse in.
 	if !description.BrowseDirection.Valid() {
@@ -623,18 +667,7 @@ func (s *BrowseService) browseNode(session string, description BrowseDescription
 		matched = append(matched, applyResultMask(reference, description.ResultMask))
 	}
 
-	if len(matched) <= maximum {
-		return BrowseResult{StatusCode: StatusGood, References: matched}
-	}
-	point, err := s.storeContinuation(session, matched[maximum:], maximum, now)
-	if err != nil {
-		// The operation fails rather than silently truncating: a client that
-		// received part of an answer and no continuation point would have no
-		// way of knowing the rest existed. The error carries its own status --
-		// a failed random read is not the server running out of points.
-		return BrowseResult{StatusCode: statusForPopulationError(err)}
-	}
-	return BrowseResult{StatusCode: StatusGood, ContinuationPoint: point, References: matched[:maximum]}
+	return BrowseResult{StatusCode: StatusGood, References: matched}
 }
 
 // referenceSupertypes gives each reference type this address space uses the
@@ -728,65 +761,33 @@ func applyResultMask(reference Reference, mask uint32) ReferenceDescription {
 	return description
 }
 
-func (s *BrowseService) storeContinuation(session string, remaining []ReferenceDescription, maximum int, now time.Time) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.expireLocked(now)
-	// Clause 7.9: "a Server shall automatically free ContinuationPoints from
-	// prior requests from a Session if they are needed to process a new request
-	// from this Session". So a session at its limit loses its own oldest point
-	// rather than being refused -- the newest request is the one the client is
-	// waiting on, and the abandoned one is what it has stopped asking about.
-	// Only this session's points are touched: another session's are not this
-	// one's to spend.
-	//
-	// "Prior requests" is the whole of it. A point handed out earlier in this
-	// same response is not spare capacity: 7.9 continues, "a Server shall
-	// process the operations until it uses the maximum number of continuation
-	// points in this response. Once that happens the Server shall return a
-	// Bad_NoContinuationPoints error for any remaining operations". Freeing
-	// those would revoke a point in the very response that carries it.
-	if !s.freeOldestLocked(session, now) {
-		return nil, uacpError(StatusBadNoContinuationPoints,
-			"this session holds its %d continuation points for this response alone",
-			s.limits.MaxContinuationPoints)
+func (s *BrowseService) storeContinuationLocked(session string, point []byte, remaining []ReferenceDescription, maximum int, now time.Time) {
+	s.nextPointOrder++
+	s.points[string(point)] = &continuation{
+		remaining: remaining, createdAt: now, order: s.nextPointOrder,
+		session: session, maximum: maximum,
 	}
-	identifier := make([]byte, 16)
-	if _, err := rand.Read(identifier); err != nil {
-		return nil, uacpError(StatusBadTcpInternalError, "could not generate a continuation point")
-	}
-	s.points[string(identifier)] = &continuation{
-		remaining: remaining, createdAt: now, session: session, maximum: maximum,
-	}
-	return identifier, nil
 }
 
-// freeOldestLocked drops this session's oldest points from prior requests until
-// it has room for one more, and reports whether it made any. It cannot touch a
-// point this request itself created, which is what a createdAt of now marks.
-func (s *BrowseService) freeOldestLocked(session string, now time.Time) bool {
+// OPC 10000-4 7.9 requires freeing older points to fit a new Browse response.
+// Reserve space before storing this response's points. Insertion order
+// distinguishes prior requests even when multiple requests share a clock tick.
+func (s *BrowseService) makeContinuationRoomLocked(session string, required int) {
 	for {
 		held := 0
 		oldestKey := ""
-		var oldest time.Time
+		var oldest uint64
 		for key, point := range s.points {
 			if point.session != session {
 				continue
 			}
 			held++
-			if !point.createdAt.Before(now) {
-				continue
-			}
-			if oldestKey == "" || point.createdAt.Before(oldest) {
-				oldestKey, oldest = key, point.createdAt
+			if oldestKey == "" || point.order < oldest {
+				oldestKey, oldest = key, point.order
 			}
 		}
-		if held < s.limits.MaxContinuationPoints {
-			return true
-		}
-		if oldestKey == "" {
-			// Every point this session holds belongs to this response.
-			return false
+		if held <= s.limits.MaxContinuationPoints-required {
+			return
 		}
 		delete(s.points, oldestKey)
 	}
@@ -802,6 +803,10 @@ func (s *BrowseService) expireLocked(now time.Time) {
 
 // BrowseNext continues or releases continuation points.
 func (s *BrowseService) BrowseNext(session string, request BrowseNextRequest, now time.Time) (BrowseNextResponse, error) {
+	return s.browseNext(session, request, now, nil)
+}
+
+func (s *BrowseService) browseNext(session string, request BrowseNextRequest, now time.Time, encode func(BrowseNextResponse) error) (BrowseNextResponse, error) {
 	if len(request.ContinuationPoints) == 0 {
 		return BrowseNextResponse{}, uacpError(StatusBadNothingToDo, "no continuation point was supplied")
 	}
@@ -815,31 +820,60 @@ func (s *BrowseService) BrowseNext(session string, request BrowseNextRequest, no
 		Timestamp: now, RequestHandle: request.Header.RequestHandle,
 		ServiceResult: StatusGood, AdditionalHeader: NullExtensionObject(),
 	}
-	// Table 37: when releasing, the results and diagnosticInfos arrays are
-	// empty.
-	if request.ReleaseContinuationPoints {
-		s.mu.Lock()
-		for _, point := range request.ContinuationPoints {
-			// A session releases only what it owns.
-			if held, ok := s.points[string(point)]; ok && held.session == session {
-				delete(s.points, string(point))
+	response := BrowseNextResponse{Header: header, Results: []BrowseResult{}, Diagnostics: []DiagnosticInfo{}}
+	err := s.updateContinuations(session, now, encode != nil, func() error {
+		if request.ReleaseContinuationPoints {
+			// Table 37 leaves both arrays empty when releasing points.
+			for _, point := range request.ContinuationPoints {
+				if held, ok := s.points[string(point)]; ok && held.session == session {
+					delete(s.points, string(point))
+				}
+			}
+		} else {
+			response.Results = make([]BrowseResult, 0, len(request.ContinuationPoints))
+			for _, point := range request.ContinuationPoints {
+				response.Results = append(response.Results, s.continueBrowseLocked(session, point, now))
 			}
 		}
-		s.mu.Unlock()
-		return BrowseNextResponse{Header: header, Results: []BrowseResult{}, Diagnostics: []DiagnosticInfo{}}, nil
-	}
-
-	results := make([]BrowseResult, 0, len(request.ContinuationPoints))
-	for _, point := range request.ContinuationPoints {
-		results = append(results, s.continueBrowse(session, point, now))
-	}
-	return BrowseNextResponse{Header: header, Results: results, Diagnostics: []DiagnosticInfo{}}, nil
+		if encode != nil {
+			return encode(response)
+		}
+		return nil
+	})
+	return response, err
 }
 
-func (s *BrowseService) continueBrowse(session string, point []byte, now time.Time) BrowseResult {
+// updateContinuations rolls back changes to this session's points if encoding
+// fails. The client can retry a smaller BrowseNext with the original points.
+// DA population happens outside the lock.
+func (s *BrowseService) updateContinuations(session string, now time.Time, canFail bool, update func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireLocked(now)
+	if !canFail {
+		return update()
+	}
+	previous := make(map[string]*continuation)
+	for key, point := range s.points {
+		if point.session == session {
+			previous[key] = point
+		}
+	}
+	if err := update(); err != nil {
+		for key, point := range s.points {
+			if point.session == session {
+				delete(s.points, key)
+			}
+		}
+		for key, point := range previous {
+			s.points[key] = point
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *BrowseService) continueBrowseLocked(session string, point []byte, now time.Time) BrowseResult {
 	stored, ok := s.points[string(point)]
 	// Clause 5.9.3.1: "the BrowseNext shall be submitted on the same Session
 	// that was used to submit the Browse ... that is being continued". Another
@@ -861,17 +895,14 @@ func (s *BrowseService) continueBrowse(session string, point []byte, now time.Ti
 	if len(stored.remaining) <= maximum {
 		return BrowseResult{StatusCode: StatusGood, References: stored.remaining}
 	}
-	next := make([]byte, 16)
-	if _, err := rand.Read(next); err != nil {
+	next, err := randomBytes(16)
+	if err != nil {
 		// Never Bad_NoContinuationPoints: 7.9 says a server "shall never return
 		// Bad_NoContinuationPoints error when continuing a previously halted
 		// operation", and this is not that failure in any case.
 		return BrowseResult{StatusCode: StatusBadTcpInternalError}
 	}
-	s.points[string(next)] = &continuation{
-		remaining: stored.remaining[maximum:], createdAt: now,
-		session: session, maximum: maximum,
-	}
+	s.storeContinuationLocked(session, next, stored.remaining[maximum:], maximum, now)
 	return BrowseResult{
 		StatusCode: StatusGood, ContinuationPoint: next, References: stored.remaining[:maximum],
 	}

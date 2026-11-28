@@ -43,6 +43,9 @@ fixture passed four refusal cases in all three entry points on 386 and amd64.
 
 The OPC UA listener checks the requested resource before acknowledging Hello
 and returns `Bad_TcpEndpointUrlInvalid` for malformed or unrecognized URLs.
+The 386 and amd64 fixture jobs observed connection closure after all three
+refusals and completed a DA Read after a valid host alias.
+[Hello result](validation/compatibility.md#opc-ua-hello-endpoint-resource-validation)
 
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower
 bounds for arrays. Array Write accepts the Read value object with a matching

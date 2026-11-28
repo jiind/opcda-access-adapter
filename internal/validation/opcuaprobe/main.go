@@ -151,6 +151,9 @@ func run(ctx context.Context, address, endpointURL, policyURI string, writeEnabl
 	if endpoint.EndpointURL != endpointURL {
 		return fmt.Errorf("the published endpoint URL did not match the configured one")
 	}
+	if len(endpoint.Server.DiscoveryURLs) != 1 || endpoint.Server.DiscoveryURLs[0] != endpointURL {
+		return fmt.Errorf("the published discovery URL did not match the configured endpoint")
+	}
 	if endpoint.SecurityPolicyURI != policyURI {
 		return fmt.Errorf("the published security policy URI did not match the configured one")
 	}
@@ -164,7 +167,7 @@ func run(ctx context.Context, address, endpointURL, policyURI string, writeEnabl
 	if endpoint.SecurityLevel != 0 {
 		return fmt.Errorf("an unsecured endpoint published security level %d", endpoint.SecurityLevel)
 	}
-	fmt.Printf("opcua endpoint verified securityMode=None securityLevel=%d certificate=absent\n",
+	fmt.Printf("opcua endpoint verified discoveryURL=true securityMode=None securityLevel=%d certificate=absent\n",
 		endpoint.SecurityLevel)
 
 	session, err := c.createSession(token, endpointURL)

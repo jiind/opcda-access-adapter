@@ -62,12 +62,21 @@ rather than merely misconfigured:
 | Flag | Default | Purpose |
 |---|---:|---|
 | `--opcua-listen` | `127.0.0.1:4840` | OPC UA bind address |
-| `--opcua-endpoint-url` | *required* | endpoint URL published to clients |
+| `--opcua-endpoint-url` | *required* | `opc.tcp` endpoint URL published to clients |
 | `--opcua-application-uri` | *required* | application identity, stable across restarts |
 | `--opcua-namespace-uri` | *required* | this adapter's namespace, stable across restarts |
 | `--opcua-security-policy-uri` | *required* | SecurityPolicy URI |
 | `--opcua-transport-profile-uri` | *required* | transport profile URI |
 | `--opcua-source-folder` | `Source` | folder name for the DA source |
+
+The published URL requires a concrete hostname or IP address. Put IPv6
+literals in square brackets. An explicit port must be between `1` and `65535`,
+and a resource path is optional. The URL must be shorter than
+4096 bytes. Choose an address reachable by the client. The bind address and
+the advertised URL are configured separately.
+[OPC UA TCP](https://reference.opcfoundation.org/specs/OPC-10000-6/7.2),
+[client address](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.3),
+[Hello message](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.2)
 
 The two profile URIs are not defaulted because OPC 10000-7 does not list them:
 its clause 1 points to the online database at

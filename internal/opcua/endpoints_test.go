@@ -1,6 +1,72 @@
 package opcua
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEndpointServiceRejectsUnusableAdvertisedURLs(t *testing.T) {
+	const pathPrefix = "opc.tcp://127.0.0.1:4840/"
+	for _, test := range []struct {
+		name string
+		url  string
+	}{
+		{"required", ""},
+		{"missing host", "opc.tcp:///source"},
+		{"opaque URL", "opc.tcp:host:4840"},
+		{"wrong scheme", "https://127.0.0.1:4840/"},
+		{"credentials", "opc.tcp://user:fixture-secret@localhost:4840"},
+		{"malformed URL with credentials", "opc.tcp://user:fixture-secret@localhost:port"},
+		{"port zero", "opc.tcp://127.0.0.1:000"},
+		{"port too high", "opc.tcp://127.0.0.1:65536"},
+		{"empty port", "opc.tcp://localhost:"},
+		{"IPv4 wildcard", "opc.tcp://0.0.0.0:4840"},
+		{"IPv6 wildcard", "opc.tcp://[::]:4840"},
+		{"mapped IPv4 wildcard", "opc.tcp://[::ffff:0.0.0.0]:4840"},
+		{"wildcard name", "opc.tcp://*:4840"},
+		{"unbracketed IPv6", "opc.tcp://::1:4840"},
+		{"bracketed host name", "opc.tcp://[localhost]:4840"},
+		{"space in path", pathPrefix + "line 1"},
+		{"invalid UTF-8", pathPrefix + "\xff"},
+		{"at the byte limit", pathPrefix + strings.Repeat("x", MaxEndpointURLBytes-len(pathPrefix))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			configuration := testEndpointConfig()
+			configuration.EndpointURL = test.url
+			if _, err := NewEndpointService(configuration); err == nil || !strings.Contains(err.Error(), "OPC UA endpoint URL") || strings.Contains(err.Error(), "fixture-secret") {
+				t.Fatalf("unexpected endpoint validation error %v", err)
+			}
+		})
+	}
+}
+
+func TestEndpointServicePublishesTheConfiguredURL(t *testing.T) {
+	const pathPrefix = "opc.tcp://localhost:4840/"
+	for _, configured := range []string{
+		"opc.tcp://localhost",
+		"opc.tcp://host.example:1/line%20one",
+		"opc.tcp://127.0.0.1:65535/source/",
+		"opc.tcp://[::1]:4840/source",
+		"opc.tcp://[fe80::1%25Ethernet]:4840/source",
+		pathPrefix + strings.Repeat("x", MaxEndpointURLBytes-len(pathPrefix)-1),
+	} {
+		configuration := testEndpointConfig()
+		configuration.EndpointURL = configured
+		service, err := NewEndpointService(configuration)
+		if err != nil {
+			t.Fatalf("valid endpoint of %d bytes was rejected: %v", len(configured), err)
+		}
+		result := service.GetEndpoints(GetEndpointsRequest{}, time.Now())
+		if len(result.Endpoints) != 1 {
+			t.Fatalf("got %d endpoints, want 1", len(result.Endpoints))
+		}
+		endpoint := result.Endpoints[0]
+		if endpoint.EndpointURL != configured || len(endpoint.Server.DiscoveryURLs) != 1 || endpoint.Server.DiscoveryURLs[0] != configured {
+			t.Fatalf("GetEndpoints did not preserve the configured URL of %d bytes", len(configured))
+		}
+	}
+}
 
 // A field that is simply not present must be written as a null String, not as
 // a zero-length one. The two are distinct on the wire, and a receiver that

@@ -36,6 +36,8 @@ and the Application Event Log source.
 
 Configuration loading rejects duplicate field aliases and malformed Unicode.
 UTF-8 files with a byte-order mark are accepted.
+Setup and configuration loading validate the advertised OPC UA TCP endpoint
+before creating a configuration file or starting a listener.
 
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower
 bounds for arrays. Array Write accepts the Read value object with a matching

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,36 @@ func TestOPCUAConfigRequiresItsIdentifiers(t *testing.T) {
 	// endpoint settings to work from.
 	if _, err := GuidedSetupFrontendConfig(source, FrontendOPCUA, "127.0.0.1:4840", false); err == nil {
 		t.Fatal("the generic helper built an OPC UA configuration")
+	}
+}
+
+func TestOPCUAConfigRejectsAnUnusableEndpointBeforeSaving(t *testing.T) {
+	config := DefaultConfig()
+	config.Frontend = FrontendOPCUA
+	config.Source.CLSID = "{00000000-0000-0000-0000-000000000001}"
+	config.OPCUA = testOPCUAEndpoint()
+	config.OPCUA.EndpointURL = "opc.tcp://127.0.0.1:0"
+	path := filepath.Join(t.TempDir(), "adapter.json")
+	if err := WriteConfigFileExclusive(path, config); err == nil || !strings.Contains(err.Error(), "OPC UA endpoint URL port") {
+		t.Fatalf("unexpected write result %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected the configuration to be absent, got %v", err)
+	}
+}
+
+func TestOPCUAEnvironmentConfigChecksAdvertisedEndpoint(t *testing.T) {
+	endpoint := testOPCUAEndpoint()
+	t.Setenv("OPCDA_FRONTEND", "opcua")
+	t.Setenv("OPCDA_SOURCE_PROG_ID", "")
+	t.Setenv("OPCDA_SOURCE_CLSID", "{00000000-0000-0000-0000-000000000001}")
+	t.Setenv("OPCDA_OPCUA_ENDPOINT_URL", "opc.tcp:///source")
+	t.Setenv("OPCDA_OPCUA_APPLICATION_URI", endpoint.ApplicationURI)
+	t.Setenv("OPCDA_OPCUA_SECURITY_POLICY_URI", endpoint.SecurityPolicyURI)
+	t.Setenv("OPCDA_OPCUA_TRANSPORT_PROFILE_URI", endpoint.TransportProfileURI)
+	t.Setenv("OPCDA_OPCUA_NAMESPACE_URI", endpoint.NamespaceURI)
+	if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "OPC UA endpoint URL requires a host") {
+		t.Fatalf("unexpected environment configuration result %v", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jiind/opcda-access-adapter/internal/opcda"
+	"github.com/jiind/opcda-access-adapter/internal/opcua"
 )
 
 type Config struct {
@@ -438,8 +439,8 @@ type OPCUAFrontendConfig struct {
 // validate checks what the operator must supply. Only SecurityMode None is
 // implemented; ADR-0016 forbids describing that as production ready.
 func (config OPCUAFrontendConfig) validate() error {
-	if config.EndpointURL == "" {
-		return fmt.Errorf("the OPC UA frontend requires an endpoint URL")
+	if err := opcua.ValidateEndpointURL(config.EndpointURL); err != nil {
+		return err
 	}
 	if config.ApplicationURI == "" {
 		return fmt.Errorf("the OPC UA frontend requires an application URI")

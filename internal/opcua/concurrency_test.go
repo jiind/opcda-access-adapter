@@ -2,6 +2,8 @@ package opcua
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -373,6 +375,96 @@ func TestListenerReleasesDAGroupsWhenASessionTimesOut(t *testing.T) {
 
 	if got := runtime.unsubscribeCount(); got != 1 {
 		t.Fatalf("DA unsubscribes = %d, want the group released when the session timed out", got)
+	}
+}
+
+func TestTerminalTransportErrorFinishesChannelAndPreservesSession(t *testing.T) {
+	listener, err := NewListenerWithRuntime(testListenerConfig(), &subscribingRuntime{}, 1000, 2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := channelEpoch
+	channel, err := listener.registry.Issue(SecurityModeNone, 60_000, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondChannel, err := listener.registry.Issue(SecurityModeNone, 60_000, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTransportChannel, err := listener.registry.Issue(SecurityModeNone, 60_000, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	security := testSessionSecurity()
+	session, _, err := listener.sessions.Create(channel.ID, security, CreateSessionRequest{ClientNonce: testClientNonce()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation := ActivateSessionRequest{UserIdentityToken: NullExtensionObject()}
+	if _, err := listener.sessions.Activate(session.AuthenticationToken, channel.ID, security, activation, "", now); err != nil {
+		t.Fatal(err)
+	}
+	subscription, err := listener.subs.CreateSubscription(session.Key(), CreateSubscriptionRequest{PublishingEnabled: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &connectionState{
+		channelIDs:   map[uint32]struct{}{channel.ID: {}, secondChannel.ID: {}},
+		sendSize:     listener.config.SendBufferSize,
+		sendSequence: NewSequenceValidator(SequenceNumberingLegacy), done: make(chan struct{}),
+	}
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = server.Close() })
+	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		listener.finishConnection(server, state, uacpError(StatusBadTcpInternalError, "test transport error"))
+	}()
+	header, body, err := readMessage(client, listener.config.ReceiveBufferSize)
+	if err != nil || header.Type != MessageTypeError {
+		t.Fatalf("terminal message = %s, read error = %v", header.Type, err)
+	}
+	fault, err := DecodeProtocolError(body, listener.config.Binary)
+	if err != nil || fault.Error != StatusBadTcpInternalError {
+		t.Fatalf("terminal status = %s, decode error = %v", fault.Error.Hex(), err)
+	}
+	if _, _, err := readMessage(client, listener.config.ReceiveBufferSize); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after terminal Error = %v, want EOF", err)
+	}
+	<-finished
+	select {
+	case <-state.done:
+	default:
+		t.Fatal("connection work was not cancelled")
+	}
+	if err := listener.writeSecureMessage(server, state, MessageTypeSecure, channel.Token, 1, nil, "", false); !errors.Is(err, errConnectionFinished) {
+		t.Fatalf("write after terminal Error = %v, want connection finished", err)
+	}
+	if count := listener.registry.Count(); count != 1 {
+		t.Fatalf("channels held after the connection closed = %d", count)
+	}
+	if _, err := listener.registry.Lookup(otherTransportChannel.ID); err != nil {
+		t.Fatalf("the channel on another transport did not survive: %v", err)
+	}
+	if count := listener.sessions.Count(); count != 1 {
+		t.Fatalf("sessions held after the connection closed = %d", count)
+	}
+	newChannel, err := listener.registry.Issue(SecurityModeNone, 60_000, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listener.sessions.Activate(session.AuthenticationToken, newChannel.ID, security, activation, "", now); err != nil {
+		t.Fatalf("activate after transport error: %v", err)
+	}
+	deleted, err := listener.subs.DeleteSubscriptions(context.Background(), session.Key(),
+		DeleteSubscriptionsRequest{SubscriptionIDs: []uint32{subscription.SubscriptionID}}, now)
+	if err != nil || len(deleted.Results) != 1 || deleted.Results[0] != StatusGood {
+		t.Fatalf("original subscription was not available after reactivation: %v", err)
 	}
 }
 

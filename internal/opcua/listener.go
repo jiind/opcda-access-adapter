@@ -2,6 +2,7 @@ package opcua
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -426,14 +427,18 @@ type connectionState struct {
 	// and sent series are tracked separately rather than sharing one counter.
 	receiveSequence *SequenceValidator
 	sendSequence    *SequenceValidator
-	channelID       uint32
+	// The read loop owns channelIDs. It takes writeMu when changing the map
+	// so asynchronous termination can also read it while holding that lock.
+	channelIDs map[uint32]struct{}
 
 	// writeMu serialises writes to the socket. A held Publish is answered from
 	// its own goroutine, so a response can now be written while the read loop
 	// is answering something else, and two interleaved chunks would corrupt
 	// the stream. The send sequence number is assigned under the same lock so
-	// the numbers a client sees stay in the order they were written.
-	writeMu sync.Mutex
+	// the numbers a client sees stay in the order they were written. The lock
+	// also makes a terminal protocol Error the last frame on the connection.
+	writeMu       sync.Mutex
+	writeFinished bool
 	// done is closed when the connection is finished, releasing any Publish
 	// still waiting for something to report.
 	done chan struct{}
@@ -454,9 +459,11 @@ func (l *Listener) serveConnection(conn net.Conn) {
 		// this with the accumulator the Acknowledge announced.
 		incoming: NewChunkAccumulator(0, uint32(l.config.Binary.MaxMessageBytes),
 			StatusBadRequestTooLarge),
-		done: make(chan struct{}),
+		channelIDs: make(map[uint32]struct{}),
+		done:       make(chan struct{}),
 	}
-	defer close(state.done)
+	var terminalCause error
+	defer func() { l.finishConnection(conn, state, terminalCause) }()
 	// 7.1.3: close a connection that never sends a Hello.
 	deadline := l.config.HelloTimeout
 	for {
@@ -465,11 +472,11 @@ func (l *Listener) serveConnection(conn net.Conn) {
 		}
 		header, body, err := readMessage(conn, state.receiveSize)
 		if err != nil {
-			l.writeProtocolError(conn, err)
+			terminalCause = err
 			return
 		}
 		if err := l.handleMessage(conn, state, header, body); err != nil {
-			l.writeProtocolError(conn, err)
+			terminalCause = err
 			return
 		}
 		deadline = l.config.ReadTimeout
@@ -588,11 +595,10 @@ func (l *Listener) handleOpenChannel(conn net.Conn, state *connectionState, body
 	if err != nil {
 		return err
 	}
-	response, err := state.service.OpenSecureChannel(request, parts.ChannelID, time.Now().UTC())
+	response, err := l.openTransportChannel(state, request, parts.ChannelID)
 	if err != nil {
 		return err
 	}
-	state.channelID = response.SecurityToken.SecureChannelID
 
 	encoder, err := NewEncoder(l.config.Binary)
 	if err != nil {
@@ -605,6 +611,31 @@ func (l *Listener) handleOpenChannel(conn net.Conn, state *connectionState, body
 	}
 	return l.writeSecureMessage(conn, state, MessageTypeOpenChannel,
 		response.SecurityToken, parts.Sequence.RequestID, serviceBody, parts.SecurityPolicyURI, true)
+}
+
+func (l *Listener) openTransportChannel(state *connectionState, request OpenSecureChannelRequest, channelID uint32) (OpenSecureChannelResponse, error) {
+	state.writeMu.Lock()
+	defer state.writeMu.Unlock()
+	if state.writeFinished {
+		return OpenSecureChannelResponse{}, errConnectionFinished
+	}
+	if request.RequestType == TokenRequestRenew {
+		if _, owned := state.channelIDs[channelID]; !owned {
+			return OpenSecureChannelResponse{}, uacpError(StatusBadSecureChannelIDInvalid, "the secure channel is not bound to this transport")
+		}
+	}
+	response, err := state.service.OpenSecureChannel(request, channelID, time.Now().UTC())
+	if err == nil && request.RequestType == TokenRequestIssue {
+		// Channel expiry can reclaim slots while the transport is still open.
+		// Discard expired IDs before remembering the new association.
+		for id := range state.channelIDs {
+			if _, lookupErr := l.registry.Lookup(id); lookupErr != nil {
+				delete(state.channelIDs, id)
+			}
+		}
+		state.channelIDs[response.SecurityToken.SecureChannelID] = struct{}{}
+	}
+	return response, err
 }
 
 func (l *Listener) handleCloseChannel(conn net.Conn, state *connectionState, body []byte) error {
@@ -638,7 +669,7 @@ func (l *Listener) handleCloseChannel(conn net.Conn, state *connectionState, bod
 	return errConnectionFinished
 }
 
-var errConnectionFinished = errors.New("secure channel closed by the client")
+var errConnectionFinished = errors.New("the UA-TCP connection has finished")
 
 // secureMessageParts is what one secure conversation chunk carries ahead of its
 // service body.
@@ -702,6 +733,9 @@ func (l *Listener) splitSecureMessage(state *connectionState, body []byte, asymm
 		parts.SecurityPolicyURI = security.SecurityPolicyURI
 		consumed += used
 	} else {
+		if _, owned := state.channelIDs[channelID]; !owned {
+			return parts, uacpError(StatusBadTcpSecureChannelUnknown, "the secure channel is not bound to this transport")
+		}
 		tokenID, tokenErr := decoder.ReadUInt32()
 		if tokenErr != nil {
 			return parts, tokenErr
@@ -1224,15 +1258,17 @@ func (e *Encoder) checkFixedResultsSize(encodingID uint32, count int, resultByte
 // not produced yet; a body that does not fit the negotiated buffer is reported
 // rather than silently truncated.
 func (l *Listener) writeSecureMessage(conn net.Conn, state *connectionState, messageType MessageType, token ChannelSecurityToken, requestID uint32, serviceBody []byte, securityPolicyURI string, asymmetric bool) error {
+	// Table 74 measures the unencrypted service body. No chunk has been sent
+	// here, so the connection reports this status in a terminal Error frame.
+	if state.maxMessageSize > 0 && uint64(len(serviceBody)) > uint64(state.maxMessageSize) {
+		return uacpError(StatusBadResponseTooLarge,
+			"a response of %d bytes exceeds the %d the client accepted",
+			len(serviceBody), state.maxMessageSize)
+	}
 	encoder, err := NewEncoder(l.config.Binary)
 	if err != nil {
 		return err
 	}
-	// The sequence number is assigned and the bytes written under one lock, so
-	// a Publish answered from its own goroutine cannot interleave its chunk
-	// with the read loop's, nor take a sequence number out of send order.
-	state.writeMu.Lock()
-	defer state.writeMu.Unlock()
 
 	// The SecureChannelId is part of the 12 byte header of Table 57, so it is
 	// not repeated here; this body starts at the security header.
@@ -1253,23 +1289,15 @@ func (l *Listener) writeSecureMessage(conn net.Conn, state *connectionState, mes
 	} else {
 		encoder.WriteUInt32(token.TokenID)
 	}
-	encoder.WriteUInt32(state.sendSequence.Next())
+	// Reserve the sequence number field while checking the frame. Assign a
+	// number only when the frame is ready and the connection can write it.
+	sequenceOffset := len(encoder.buffer)
+	encoder.WriteUInt32(0)
 	encoder.WriteUInt32(requestID)
 	encoder.write(serviceBody)
 	body, err := encoder.Bytes()
 	if err != nil {
 		return err
-	}
-
-	// Table 74: a response larger than the negotiated MaxMessageSize is refused
-	// with Bad_ResponseTooLarge rather than sent. The message size "is
-	// calculated using the unencrypted Message body", and no chunk has been
-	// sent, so this is the case the table answers with an Error Message rather
-	// than the abort of 6.7.3.
-	if state.maxMessageSize > 0 && uint64(len(serviceBody)) > uint64(state.maxMessageSize) {
-		return uacpError(StatusBadResponseTooLarge,
-			"a response of %d bytes exceeds the %d the client accepted",
-			len(serviceBody), state.maxMessageSize)
 	}
 
 	header, err := EncodeSecureConversationHeader(SecureConversationHeader{
@@ -1278,7 +1306,19 @@ func (l *Listener) writeSecureMessage(conn net.Conn, state *connectionState, mes
 	if err != nil {
 		return err
 	}
-	return l.write(conn, append(header, body...))
+	state.writeMu.Lock()
+	defer state.writeMu.Unlock()
+	if state.writeFinished {
+		return errConnectionFinished
+	}
+	binary.LittleEndian.PutUint32(body[sequenceOffset:], state.sendSequence.Next())
+	err = l.write(conn, append(header, body...))
+	if err != nil {
+		// A broken write may have delivered part of a frame. Close while still
+		// holding the lock so no other writer appends bytes to that frame.
+		l.finishConnectionLocked(conn, state, nil)
+	}
+	return err
 }
 
 func (l *Listener) writeMessage(conn net.Conn, messageType MessageType, chunk byte, body []byte) error {
@@ -1293,8 +1333,32 @@ func (l *Listener) write(conn net.Conn, data []byte) error {
 	if err := conn.SetWriteDeadline(time.Now().Add(l.config.WriteTimeout)); err != nil {
 		return err
 	}
-	_, err := conn.Write(data)
+	written, err := conn.Write(data)
+	if err == nil && written != len(data) {
+		return io.ErrShortWrite
+	}
 	return err
+}
+
+func (l *Listener) finishConnection(conn net.Conn, state *connectionState, cause error) {
+	state.writeMu.Lock()
+	defer state.writeMu.Unlock()
+	l.finishConnectionLocked(conn, state, cause)
+}
+
+// finishConnectionLocked releases the transport's work and channel slots.
+// Sessions follow their own lifetime and can be reactivated on a new channel.
+func (l *Listener) finishConnectionLocked(conn net.Conn, state *connectionState, cause error) {
+	if state.writeFinished {
+		return
+	}
+	state.writeFinished = true
+	close(state.done)
+	for channelID := range state.channelIDs {
+		_ = l.registry.Close(channelID)
+	}
+	l.writeProtocolError(conn, cause)
+	_ = conn.Close()
 }
 
 // writeProtocolError reports a failure as an Error message when the failure has
@@ -1435,6 +1499,12 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		defer l.active.Done()
 		defer state.publishing.Add(-1)
 		defer releaseRequest()
+		var terminalCause error
+		defer func() {
+			if terminalCause != nil {
+				l.finishConnection(conn, state, terminalCause)
+			}
+		}()
 
 		// The wait ends with the connection or with the session, so neither a
 		// client that disappears nor a session that is terminated leaves a
@@ -1457,7 +1527,7 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		if publishErr != nil {
 			select {
 			case <-terminated:
-				_ = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle,
+				terminalCause = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle,
 					uacpError(StatusBadSessionClosed, "the session was terminated"))
 				return
 			default:
@@ -1466,23 +1536,25 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 				// The connection is gone; there is nobody to tell.
 				return
 			}
-			_ = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, publishErr)
+			terminalCause = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, publishErr)
 			return
 		}
 		encoder, encodeErr := NewEncoder(l.config.Binary)
 		if encodeErr != nil {
+			terminalCause = encodeErr
 			return
 		}
 		encoder.maxResponseMessageSize = session.MaxResponseMessageSize
 		encoder.WritePublishResponse(response)
 		body, bodyErr := encoder.Bytes()
 		if bodyErr != nil {
+			terminalCause = bodyErr
 			if isResponseTooLarge(bodyErr) {
-				_ = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, bodyErr)
+				terminalCause = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, bodyErr)
 			}
 			return
 		}
-		_ = l.writeSecureMessage(conn, state, MessageTypeSecure, parts.Token,
+		terminalCause = l.writeSecureMessage(conn, state, MessageTypeSecure, parts.Token,
 			parts.Sequence.RequestID, body, "", false)
 	}()
 	return nil

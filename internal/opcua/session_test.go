@@ -507,7 +507,7 @@ func TestARequestInFlightHoldsItsSessionOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	release, live := registry.BeginRequest(session.AuthenticationToken)
+	_, release, live := registry.BeginRequest(session.AuthenticationToken)
 	if !live {
 		t.Fatal("a live session refused a request")
 	}
@@ -533,10 +533,11 @@ func TestTerminatingASessionWakesItsOutstandingRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ended, ok := registry.Ended(session.AuthenticationToken)
+	ended, release, ok := registry.BeginRequest(session.AuthenticationToken)
 	if !ok {
 		t.Fatal("a live session reported no termination signal")
 	}
+	defer release()
 	select {
 	case <-ended:
 		t.Fatal("a live session was already reported ended")
@@ -545,6 +546,9 @@ func TestTerminatingASessionWakesItsOutstandingRequests(t *testing.T) {
 
 	if err := registry.Close(session.AuthenticationToken, session.BoundChannel, channelEpoch); err != nil {
 		t.Fatal(err)
+	}
+	if registry.Count() != 0 {
+		t.Fatal("the closed session remained registered")
 	}
 	select {
 	case <-ended:

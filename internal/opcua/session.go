@@ -1000,38 +1000,25 @@ func (r *SessionRegistry) OnSessionEnd(hook func(SessionInfo)) {
 	r.onEnd = hook
 }
 
-// Ended returns a channel closed when the session terminates, so a request in
-// flight can abort instead of outliving the session it belongs to.
-func (r *SessionRegistry) Ended(token NodeID) (<-chan struct{}, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	session, ok := r.sessions[string(token.Opaque)]
-	if !ok {
-		return nil, false
-	}
-	return session.ended, true
-}
-
-// BeginRequest marks a request as being served, holding the session open for as
-// long as it takes. EndRequest must follow, which is why it is returned rather
-// than left to the caller to remember.
-func (r *SessionRegistry) BeginRequest(token NodeID) (release func(), ok bool) {
+// BeginRequest holds the session open and returns its termination signal under
+// the same lock. The caller invokes release when the request finishes.
+func (r *SessionRegistry) BeginRequest(token NodeID) (ended <-chan struct{}, release func(), ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	session, live := r.sessions[string(token.Opaque)]
 	if !live {
-		return nil, false
+		return nil, nil, false
 	}
 	session.inFlight++
 	var once sync.Once
-	return func() {
+	return session.ended, func() {
 		once.Do(func() {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			if session.inFlight > 0 {
 				session.inFlight--
 			}
-			// The request has been answered, so the idle clock restarts now
+			// The request has finished, so the idle clock restarts now
 			// rather than when the request arrived.
 			session.LastActivity = time.Now().UTC()
 		})

@@ -68,6 +68,9 @@ Regression tests check the matching request handle, continued Reads on the
 channel, and notification delivery on a subsequent Publish.
 When the last held Publish completes, the listener restores the ordinary read
 timeout for an idle connection. A loopback regression verifies both deadlines.
+The session registry tracks a held request and captures its termination signal
+in one operation. Closing a session answers a held Publish with
+`Bad_SessionClosed` and the original request handle.
 [Publish behavior](frontend/opcua/subscriptions.md#publish)
 
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower

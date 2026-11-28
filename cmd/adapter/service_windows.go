@@ -39,22 +39,22 @@ type windowsServiceFiles struct {
 	listenAddress string
 }
 
-func installAndStartWindowsService(options serviceInstallOptions) error {
+func installAndStartWindowsService(options serviceInstallOptions) (serviceInstallResult, error) {
 	resolved, err := resolveServiceFiles(options)
 	if err != nil {
-		return err
+		return serviceInstallResult{}, err
 	}
 	manager, err := mgr.Connect()
 	if err != nil {
-		return fmt.Errorf("connect to local Service Control Manager (Administrator required): %w", err)
+		return serviceInstallResult{}, fmt.Errorf("connect to local Service Control Manager (Administrator required): %w", err)
 	}
 	defer manager.Disconnect()
 
 	if existing, openErr := manager.OpenService(resolved.name); openErr == nil {
 		_ = existing.Close()
-		return fmt.Errorf("Windows Service %q already exists; setup never replaces an existing service", resolved.name)
+		return serviceInstallResult{}, fmt.Errorf("Windows Service %q already exists; setup never replaces an existing service", resolved.name)
 	} else if !errors.Is(openErr, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		return fmt.Errorf("check existing Windows Service: %w", openErr)
+		return serviceInstallResult{}, fmt.Errorf("check existing Windows Service: %w", openErr)
 	}
 
 	service, err := manager.CreateService(
@@ -70,28 +70,44 @@ func installAndStartWindowsService(options serviceInstallOptions) error {
 		"service", "run", "--name", resolved.name, "--config", resolved.configPath,
 	)
 	if err != nil {
-		return fmt.Errorf("create Windows Service: %w", err)
+		return serviceInstallResult{}, fmt.Errorf("create Windows Service: %w", err)
 	}
 	defer service.Close()
 	if err := eventlog.InstallAsEventCreate(resolved.name, eventlog.Error|eventlog.Warning|eventlog.Info); err != nil {
 		deleteErr := service.Delete()
-		return errors.Join(fmt.Errorf("install Windows Event Log source: %w", err), wrapCleanup("delete service after Event Log setup failure", deleteErr))
+		return serviceInstallResult{}, errors.Join(fmt.Errorf("install Windows Event Log source: %w", err), wrapCleanup("delete service after Event Log setup failure", deleteErr))
+	}
+	result := serviceInstallResult{frontend: resolved.frontend, automaticPort: usesAutomaticListenPort(resolved.listenAddress)}
+	var checkpoint uint64
+	var haveCheckpoint bool
+	if result.automaticPort {
+		checkpoint, haveCheckpoint = serviceListenerCheckpoint(resolved.name)
 	}
 	if err := service.Start(); err != nil {
 		deleteErr := service.Delete()
 		eventErr := eventlog.Remove(resolved.name)
-		return errors.Join(
+		return serviceInstallResult{}, errors.Join(
 			fmt.Errorf("start Windows Service: %w", err),
 			wrapCleanup("delete service after start failure", deleteErr),
 			wrapCleanup("remove Event Log source after start failure", eventErr),
 		)
 	}
-	if status, err := waitForServiceState(service, svc.Running, serviceStateTimeout); err != nil {
+	status, err := waitForServiceState(service, svc.Running, serviceStateTimeout)
+	if err != nil {
 		cleanupErr := stopAndDeleteService(service)
 		eventErr := eventlog.Remove(resolved.name)
-		return errors.Join(serviceStartupError(status, resolved, err), cleanupErr, wrapCleanup("remove Event Log source after startup failure", eventErr))
+		return serviceInstallResult{}, errors.Join(serviceStartupError(status, resolved, err), cleanupErr, wrapCleanup("remove Event Log source after startup failure", eventErr))
 	}
-	return nil
+	if haveCheckpoint && status.ProcessId != 0 {
+		address := waitForServiceListenerAddress(resolved.name, resolved.frontend, checkpoint)
+		if address != "" {
+			current, err := service.Query()
+			if err == nil && current.State == svc.Running && current.ProcessId == status.ProcessId {
+				result.assignedAddress = address
+			}
+		}
+	}
+	return result, nil
 }
 
 func uninstallWindowsService(name string) error {
@@ -260,7 +276,7 @@ func (handler *adapterServiceHandler) Execute(_ []string, requests <-chan svc.Ch
 	statuses <- current
 	slog.Info("adapter Windows Service listener started", "frontend", service.Frontend(), "address", service.Address())
 	pending := serviceStartupEvents{
-		listener: fmt.Sprintf("OPC DA Access Adapter %s listener started on %s", service.Frontend(), service.Address()),
+		listener: serviceListenerMessagePrefix(service.Frontend()) + service.Address(),
 	}
 
 	ticker := time.NewTicker(sourceStatusInterval)

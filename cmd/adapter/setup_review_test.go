@@ -29,6 +29,11 @@ type setupRun struct {
 
 func runSetupWith(t *testing.T, servers []opcda.DetectedLocalServer, answers string, arguments ...string) setupRun {
 	t.Helper()
+	return runSetupWithServiceResult(t, servers, serviceInstallResult{}, answers, arguments...)
+}
+
+func runSetupWithServiceResult(t *testing.T, servers []opcda.DetectedLocalServer, installed serviceInstallResult, answers string, arguments ...string) setupRun {
+	t.Helper()
 	result := setupRun{}
 	dependencies := guidedSetupDependencies{
 		detect: func(context.Context, opcda.LocalDetectionLimits) ([]opcda.DetectedLocalServer, error) {
@@ -38,8 +43,10 @@ func runSetupWith(t *testing.T, servers []opcda.DetectedLocalServer, answers str
 			result.path, result.written = path, config
 			return nil
 		},
-		runForeground:   func(string) error { return nil },
-		installAndStart: func(serviceInstallOptions) error { return nil },
+		runForeground: func(string) error { return nil },
+		installAndStart: func(serviceInstallOptions) (serviceInstallResult, error) {
+			return installed, nil
+		},
 	}
 	var output, errorOutput bytes.Buffer
 	result.exit = runSetup(arguments, strings.NewReader(answers), &output, &errorOutput, dependencies)
@@ -135,6 +142,28 @@ func TestTheAddressShownAfterInstallBelongsToTheChosenFrontend(t *testing.T) {
 	}
 	if !strings.Contains(started, "Windows Application Event Log") {
 		t.Errorf("the OPC UA startup output omits the source diagnostic location:\n%s", started)
+	}
+}
+
+func TestGuidedServiceReportsAssignedPort(t *testing.T) {
+	for _, test := range []struct {
+		name, choice, flag, configured, assigned, want string
+	}{
+		{"HTTP", "1", "--listen", "127.0.0.1:0", "127.0.0.1:49152", "Status: http://127.0.0.1:49152/v1/status"},
+		{"gRPC", "2", "--grpc-listen", "[::1]:000", "[::1]:49153", "gRPC endpoint: [::1]:49153"},
+		{"fallback", "1", "--listen", "127.0.0.1:0", "", "Check the listener-started record in the Windows Application Event Log (source OPCDA_T)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := runSetupWithServiceResult(t, oneServer(), serviceInstallResult{assignedAddress: test.assigned},
+				"1\n"+test.choice+"\n2\ny\n", "--config", "adapter.json", test.flag, test.configured, "--service-name", "OPCDA_T")
+			_, started, ok := strings.Cut(result.stdout, "installed and started.\n")
+			if result.exit != 0 || !ok || result.written.ListenAddress() != test.configured {
+				t.Fatalf("exit=%d saved=%q stderr=%q", result.exit, result.written.ListenAddress(), result.stderr)
+			}
+			if strings.Contains(started, test.configured) || !strings.Contains(started, test.want) {
+				t.Fatalf("unexpected service startup output %q", started)
+			}
+		})
 	}
 }
 

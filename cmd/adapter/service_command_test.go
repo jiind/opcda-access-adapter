@@ -11,9 +11,12 @@ func TestServiceCommandsDispatchValidatedOperations(t *testing.T) {
 	var installed, dispatched serviceInstallOptions
 	var uninstalled string
 	dependencies := serviceCommandDependencies{
-		installAndStart: func(options serviceInstallOptions) error { installed = options; return nil },
-		uninstall:       func(name string) error { uninstalled = name; return nil },
-		runDispatcher:   func(options serviceInstallOptions) error { dispatched = options; return nil },
+		installAndStart: func(options serviceInstallOptions) (serviceInstallResult, error) {
+			installed = options
+			return serviceInstallResult{}, nil
+		},
+		uninstall:     func(name string) error { uninstalled = name; return nil },
+		runDispatcher: func(options serviceInstallOptions) error { dispatched = options; return nil },
 	}
 	var output, errorOutput bytes.Buffer
 	if code := runServiceCommand([]string{"install", "--config", "a.json", "--name", "Adapter_A"}, &output, &errorOutput, dependencies); code != 0 {
@@ -39,9 +42,12 @@ func TestServiceCommandsDispatchValidatedOperations(t *testing.T) {
 func TestServiceCommandsRejectInvalidInputAndReportFailure(t *testing.T) {
 	calls := 0
 	dependencies := serviceCommandDependencies{
-		installAndStart: func(serviceInstallOptions) error { calls++; return errors.New("denied") },
-		uninstall:       func(string) error { calls++; return errors.New("denied") },
-		runDispatcher:   func(serviceInstallOptions) error { calls++; return errors.New("denied") },
+		installAndStart: func(serviceInstallOptions) (serviceInstallResult, error) {
+			calls++
+			return serviceInstallResult{}, errors.New("denied")
+		},
+		uninstall:     func(string) error { calls++; return errors.New("denied") },
+		runDispatcher: func(serviceInstallOptions) error { calls++; return errors.New("denied") },
 	}
 	tests := [][]string{
 		nil,
@@ -68,7 +74,10 @@ func TestServiceCommandsRejectInvalidInputAndReportFailure(t *testing.T) {
 
 func TestServiceCommandHelpDoesNotExecuteOperation(t *testing.T) {
 	calls := 0
-	dependencies := serviceCommandDependencies{installAndStart: func(serviceInstallOptions) error { calls++; return nil }}
+	dependencies := serviceCommandDependencies{installAndStart: func(serviceInstallOptions) (serviceInstallResult, error) {
+		calls++
+		return serviceInstallResult{}, nil
+	}}
 	var output, errorOutput bytes.Buffer
 	if code := runServiceCommand([]string{"install", "--help"}, &output, &errorOutput, dependencies); code != 0 || calls != 0 {
 		t.Fatalf("exit=%d calls=%d", code, calls)

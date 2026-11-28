@@ -56,6 +56,12 @@ repeated CreateSession refusals, a reduced Read on the same session, and a
 large Read on another session on one SecureChannel on 386 and amd64.
 [Windows result](validation/compatibility.md#opc-ua-session-response-body-limit)
 
+The OPC UA listener routes asynchronous Publish send failures through
+transport termination. It sends protocol errors as the final frame,
+cancels pending Publish work, and releases the channel slots. A live session
+can be reactivated on a fresh channel and retain its existing subscriptions.
+[Transport termination](frontend/opcua/protocol.md#transport-termination)
+
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower
 bounds for arrays. Array Write accepts the Read value object with a matching
 declared VARTYPE. Array dimensions must fit signed 32-bit indices. A

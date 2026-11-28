@@ -158,6 +158,22 @@ An oversized Publish faults and Republish is subject to the same session limit.
 The separate UA-TCP Hello limit continues to apply to transport framing.
 [OPC 10000-6 §7.1.2.3](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.2.3)
 
+### Transport termination
+
+The listener serializes a terminal UA-TCP Error with service replies and
+closes the transport after that final frame. Asynchronous Publish responses
+use the same termination path. A failed socket write closes the connection
+directly. Closing the transport cancels its held Publish work and releases
+its SecureChannel slots.
+[OPC 10000-6 §7.1.5](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.5)
+
+A SecureChannel belongs to the transport on which it was opened. Channel
+renewal uses that transport. Sessions and subscriptions follow their own
+lifetime rules. A client can create a fresh SecureChannel and reactivate
+its existing session while the session is still valid.
+[OPC 10000-6 §7.1.3](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.3),
+[OPC 10000-4 §6.7](https://reference.opcfoundation.org/specs/OPC-10000-4/6.7)
+
 ### Negotiation
 
 `NegotiateAcknowledge` implements Table 75: the server's receive buffer may not

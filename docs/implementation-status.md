@@ -28,7 +28,9 @@ disabled by default. Each process serves one local DA source through one fronten
 Guided setup prints the selected service endpoint and the saved MCP launch
 settings. Foreground network runs and Windows services report listener startup
 and DA connection changes separately. Windows services retry pending startup
-and connection records when the Event Log write fails.
+and connection records when the Event Log write fails. On a listener bind
+failure, Windows service installation reports the selected frontend and address,
+the Windows error, and the Application Event Log source.
 
 Configuration loading rejects duplicate field aliases and malformed Unicode.
 UTF-8 files with a byte-order mark are accepted.
@@ -79,7 +81,9 @@ The real-DA fixture's guided service checks verify both startup records after
 the Application Event Log record ID captured before installation. The 386 and
 amd64 jobs passed occupied-listener rollback, same-config retry, and duplicate
 service-name refusal for HTTP, gRPC, and OPC UA. The HTTP case also verified
-that an existing Event Log source survived a failed installation.
+that an existing Event Log source survived a failed installation. On both
+architectures, guided setup and direct installation printed Winsock code
+`10048` with the failed listener and event source for each frontend.
 [Service rollback result](validation/compatibility.md#windows-service-startup-rollback-and-retry)
 
 The Windows laptop reran the previously blocked builds and verified all four

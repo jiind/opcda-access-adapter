@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/jiind/opcda-access-adapter/internal/app"
@@ -23,8 +25,22 @@ const (
 	serviceStateTimeout   = 30 * time.Second
 )
 
+const (
+	serviceStartupConfigFailed uint32 = iota + 1
+	serviceStartupInitFailed
+	serviceStartupListenerFailed
+)
+
+type windowsServiceFiles struct {
+	name          string
+	configPath    string
+	executable    string
+	frontend      app.FrontendType
+	listenAddress string
+}
+
 func installAndStartWindowsService(options serviceInstallOptions) error {
-	resolved, executable, err := resolveServiceFiles(options)
+	resolved, err := resolveServiceFiles(options)
 	if err != nil {
 		return err
 	}
@@ -34,46 +50,46 @@ func installAndStartWindowsService(options serviceInstallOptions) error {
 	}
 	defer manager.Disconnect()
 
-	if existing, openErr := manager.OpenService(resolved.Name); openErr == nil {
+	if existing, openErr := manager.OpenService(resolved.name); openErr == nil {
 		_ = existing.Close()
-		return fmt.Errorf("Windows Service %q already exists; setup never replaces an existing service", resolved.Name)
+		return fmt.Errorf("Windows Service %q already exists; setup never replaces an existing service", resolved.name)
 	} else if !errors.Is(openErr, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		return fmt.Errorf("check existing Windows Service: %w", openErr)
 	}
 
 	service, err := manager.CreateService(
-		resolved.Name,
-		executable,
+		resolved.name,
+		resolved.executable,
 		mgr.Config{
 			StartType:        mgr.StartAutomatic,
 			ErrorControl:     mgr.ErrorNormal,
 			ServiceStartName: windowsServiceAccount,
-			DisplayName:      "OPC DA Access Adapter (" + resolved.Name + ")",
+			DisplayName:      "OPC DA Access Adapter (" + resolved.name + ")",
 			Description:      "Access to one explicitly configured local OPC DA server",
 		},
-		"service", "run", "--name", resolved.Name, "--config", resolved.ConfigPath,
+		"service", "run", "--name", resolved.name, "--config", resolved.configPath,
 	)
 	if err != nil {
 		return fmt.Errorf("create Windows Service: %w", err)
 	}
 	defer service.Close()
-	if err := eventlog.InstallAsEventCreate(resolved.Name, eventlog.Error|eventlog.Warning|eventlog.Info); err != nil {
+	if err := eventlog.InstallAsEventCreate(resolved.name, eventlog.Error|eventlog.Warning|eventlog.Info); err != nil {
 		deleteErr := service.Delete()
 		return errors.Join(fmt.Errorf("install Windows Event Log source: %w", err), wrapCleanup("delete service after Event Log setup failure", deleteErr))
 	}
 	if err := service.Start(); err != nil {
 		deleteErr := service.Delete()
-		eventErr := eventlog.Remove(resolved.Name)
+		eventErr := eventlog.Remove(resolved.name)
 		return errors.Join(
 			fmt.Errorf("start Windows Service: %w", err),
 			wrapCleanup("delete service after start failure", deleteErr),
 			wrapCleanup("remove Event Log source after start failure", eventErr),
 		)
 	}
-	if _, err := waitForServiceState(service, svc.Running, serviceStateTimeout); err != nil {
+	if status, err := waitForServiceState(service, svc.Running, serviceStateTimeout); err != nil {
 		cleanupErr := stopAndDeleteService(service)
-		eventErr := eventlog.Remove(resolved.Name)
-		return errors.Join(fmt.Errorf("wait for Windows Service startup: %w", err), cleanupErr, wrapCleanup("remove Event Log source after startup failure", eventErr))
+		eventErr := eventlog.Remove(resolved.name)
+		return errors.Join(serviceStartupError(status, resolved, err), cleanupErr, wrapCleanup("remove Event Log source after startup failure", eventErr))
 	}
 	return nil
 }
@@ -141,37 +157,66 @@ func waitForServiceState(service *mgr.Service, wanted svc.State, timeout time.Du
 	}
 }
 
-func resolveServiceFiles(options serviceInstallOptions) (serviceInstallOptions, string, error) {
+func serviceStartupError(status svc.Status, files windowsServiceFiles, cause error) error {
+	if status.State == svc.Stopped {
+		code := syscall.Errno(status.Win32ExitCode)
+		switch code {
+		case windows.ERROR_SERVICE_SPECIFIC_ERROR:
+			switch status.ServiceSpecificExitCode {
+			case serviceStartupConfigFailed:
+				cause = fmt.Errorf("could not load service configuration %q as LocalService: %w", files.configPath, cause)
+			case serviceStartupInitFailed:
+				cause = fmt.Errorf("could not initialize the %s adapter: %w", files.frontend, cause)
+			case serviceStartupListenerFailed:
+				cause = fmt.Errorf("could not start the %s TCP listener at %s: %w", files.frontend, files.listenAddress, cause)
+			}
+		case windows.WSAEACCES, windows.WSAEADDRINUSE, windows.WSAEADDRNOTAVAIL:
+			cause = fmt.Errorf("could not bind the %s TCP listener at %s (%v): %w", files.frontend, files.listenAddress, code, cause)
+		case windows.NO_ERROR:
+		default:
+			cause = fmt.Errorf("%v: %w", code, cause)
+		}
+	}
+	return fmt.Errorf("wait for Windows Service startup: %w\nCheck the Windows Application Event Log (source %s).", cause, files.name)
+}
+
+func resolveServiceFiles(options serviceInstallOptions) (windowsServiceFiles, error) {
 	if !serviceNamePattern.MatchString(options.Name) {
-		return serviceInstallOptions{}, "", fmt.Errorf("invalid Windows Service name")
+		return windowsServiceFiles{}, fmt.Errorf("invalid Windows Service name")
 	}
 	configPath, err := filepath.Abs(options.ConfigPath)
 	if err != nil {
-		return serviceInstallOptions{}, "", fmt.Errorf("resolve configuration path: %w", err)
+		return windowsServiceFiles{}, fmt.Errorf("resolve configuration path: %w", err)
 	}
 	config, err := app.LoadConfigFile(configPath)
 	if err != nil {
-		return serviceInstallOptions{}, "", fmt.Errorf("validate service configuration: %w", err)
+		return windowsServiceFiles{}, fmt.Errorf("validate service configuration: %w", err)
 	}
 	if config.Frontend == app.FrontendMCP {
-		return serviceInstallOptions{}, "", fmt.Errorf("MCP stdio must be launched by an MCP client and cannot be installed as a Windows Service")
+		return windowsServiceFiles{}, fmt.Errorf("MCP stdio must be launched by an MCP client and cannot be installed as a Windows Service")
 	}
 	configInfo, err := os.Stat(configPath)
 	if err != nil {
-		return serviceInstallOptions{}, "", fmt.Errorf("inspect service configuration: %w", err)
+		return windowsServiceFiles{}, fmt.Errorf("inspect service configuration: %w", err)
 	}
 	if !configInfo.Mode().IsRegular() {
-		return serviceInstallOptions{}, "", fmt.Errorf("service configuration must be a regular file")
+		return windowsServiceFiles{}, fmt.Errorf("service configuration must be a regular file")
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return serviceInstallOptions{}, "", fmt.Errorf("locate adapter executable: %w", err)
+		return windowsServiceFiles{}, fmt.Errorf("locate adapter executable: %w", err)
 	}
 	executable, err = filepath.Abs(executable)
 	if err != nil {
-		return serviceInstallOptions{}, "", fmt.Errorf("resolve adapter executable: %w", err)
+		return windowsServiceFiles{}, fmt.Errorf("resolve adapter executable: %w", err)
 	}
-	return serviceInstallOptions{Name: options.Name, ConfigPath: configPath}, executable, nil
+	return windowsServiceFiles{
+		name:          options.Name,
+		configPath:    configPath,
+		executable:    executable,
+		frontend:      config.Frontend,
+		listenAddress: config.ListenAddress(),
+	}, nil
 }
 
 func runWindowsServiceDispatcher(options serviceInstallOptions) error {
@@ -198,18 +243,18 @@ func (handler *adapterServiceHandler) Execute(_ []string, requests <-chan svc.Ch
 	if err != nil {
 		slog.Error("load service configuration", "error", err)
 		events.write(slog.LevelError, "load service configuration: "+err.Error())
-		return false, 1
+		return true, serviceStartupConfigFailed
 	}
 	service, err := app.New(withBuildInfo(config), nil)
 	if err != nil {
 		slog.Error("create adapter service", "error", err)
 		events.write(slog.LevelError, "create adapter: "+err.Error())
-		return false, 1
+		return true, serviceStartupInitFailed
 	}
 	if err := service.Start(); err != nil {
 		slog.Error("start adapter service", "error", err)
 		events.write(slog.LevelError, "start adapter: "+err.Error())
-		return false, 1
+		return listenerStartupExitCode(err)
 	}
 	current := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	statuses <- current
@@ -263,6 +308,17 @@ func (handler *adapterServiceHandler) Execute(_ []string, requests <-chan svc.Ch
 		events.write(slog.LevelInfo, "OPC DA Access Adapter stopped")
 	}
 	return false, exitCode
+}
+
+func listenerStartupExitCode(err error) (serviceSpecific bool, code uint32) {
+	// Take the system code from the socket operation. Start may join the
+	// listen error with a separate DA cleanup error.
+	var listenErr *net.OpError
+	var nativeCode syscall.Errno
+	if errors.As(err, &listenErr) && listenErr.Op == "listen" && errors.As(listenErr.Err, &nativeCode) && nativeCode != 0 {
+		return false, uint32(nativeCode)
+	}
+	return true, serviceStartupListenerFailed
 }
 
 // windowsServiceEventLog reopens the classic event source if Windows returns

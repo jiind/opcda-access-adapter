@@ -197,11 +197,13 @@ record and the latest connection state on its next status check.
 The same DA diagnostic remains available in HTTP `/v1/status` and gRPC
 `OPCDAAccess.Status`.
 
-If the selected port is already in use, the installer reports a startup
-failure and removes the attempted service and Event Log source registrations.
-The Application Event Log retains the port bind error under the selected
-service name. Guided setup keeps the saved configuration file. After releasing
-the port, use `service install` with that file and service name to retry.
+If Windows refuses the listener bind because an address is occupied, denied,
+or unavailable, the installer shows the configured frontend and address,
+the Windows error, and the Application Event Log source to check. The installer
+removes the attempted service and Event Log source registrations. The
+Application Event Log retains the startup event under the selected service
+name. Guided setup keeps the saved configuration file. After resolving the
+bind error, use `service install` with that file and service name to retry.
 
 The SCM command records absolute executable and configuration paths. Put both
 in a stable location readable by LocalService before installing, and do not

@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"slices"
 	"sort"
@@ -39,6 +40,7 @@ func main() {
 	address := flag.String("address", "127.0.0.1:4840", "OPC UA endpoint address")
 	endpointURL := flag.String("endpoint-url", "", "endpoint URL the server publishes")
 	policyURI := flag.String("security-policy-uri", "", "expected SecurityPolicy URI")
+	verifyHelloResource := flag.Bool("verify-hello-resource", false, "verify Hello refusals and connect using the dial address in Hello")
 	writeEnabled := flag.Bool("write-enabled", false,
 		"expect Write to be enabled and drive the subscription change scenario")
 	arrayFixture := flag.Bool("array-fixture", false, "verify the real DA fixture's array items")
@@ -54,13 +56,22 @@ func main() {
 		(*reconnectSignals != "" && (!*arrayFixture || !*writeEnabled)) || (*analogFixture && !*writeEnabled) ||
 		(profile != "" && (!profile.Valid() || !*writeEnabled || *arrayFixture || *analogFixture || *reconnectSignals != "")) {
 		fmt.Fprintln(os.Stderr,
-			"usage: opcuaprobe -address HOST:PORT -endpoint-url URL -security-policy-uri URI [-write-enabled] [-array-fixture] [-analog-fixture] [-array-writer-url URL] [-reconnect-signals DIR] [-optional-interfaces PROFILE] [-timeout DURATION]")
+			"usage: opcuaprobe -address HOST:PORT -endpoint-url URL -security-policy-uri URI [-verify-hello-resource] [-write-enabled] [-array-fixture] [-analog-fixture] [-array-writer-url URL] [-reconnect-signals DIR] [-optional-interfaces PROFILE] [-timeout DURATION]")
 		os.Exit(2)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	if err := run(ctx, *address, *endpointURL, *policyURI, *writeEnabled, *arrayFixture, *analogFixture, *arrayWriterURL, *reconnectSignals, profile); err != nil {
+	helloURL := *endpointURL
+	if *verifyHelloResource {
+		alias, err := checkHelloResource(ctx, *address, *endpointURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "OPCUA_REAL_DA_FAIL %v\n", err)
+			os.Exit(1)
+		}
+		helloURL = alias
+	}
+	if err := run(ctx, *address, *endpointURL, helloURL, *policyURI, *writeEnabled, *arrayFixture, *analogFixture, *arrayWriterURL, *reconnectSignals, profile); err != nil {
 		fmt.Fprintf(os.Stderr, "OPCUA_REAL_DA_FAIL %v\n", err)
 		os.Exit(1)
 	}
@@ -100,7 +111,7 @@ type client struct {
 	policyURI string
 }
 
-func run(ctx context.Context, address, endpointURL, policyURI string, writeEnabled, arrayFixture, analogFixture bool,
+func run(ctx context.Context, address, endpointURL, helloURL, policyURI string, writeEnabled, arrayFixture, analogFixture bool,
 	arrayWriterURL, reconnectSignals string, profile fixture.OptionalInterfaceProfile) error {
 	deadline, _ := ctx.Deadline()
 	conn, err := dialWhenReady(ctx, address)
@@ -116,7 +127,7 @@ func run(ctx context.Context, address, endpointURL, policyURI string, writeEnabl
 		policyURI: policyURI,
 	}
 
-	ack, err := c.hello(endpointURL)
+	ack, err := c.hello(helloURL)
 	if err != nil {
 		return err
 	}
@@ -125,6 +136,9 @@ func run(ctx context.Context, address, endpointURL, policyURI string, writeEnabl
 	}
 	fmt.Printf("opcua hello acknowledged receiveBuffer=%d sendBuffer=%d\n",
 		ack.ReceiveBufferSize, ack.SendBufferSize)
+	if helloURL != endpointURL {
+		fmt.Print("OPCUA_HELLO_RESOURCE_PASS pathRefused=true queryRefused=true schemeRefused=true connectionClosed=true aliasAccepted=true\n")
+	}
 
 	channelLifetime := uint32(60_000)
 	if reconnectSignals != "" {
@@ -902,16 +916,8 @@ func (c *client) send(messageType opcua.MessageType, body []byte) error {
 }
 
 func (c *client) receive() (opcua.MessageHeader, []byte, error) {
-	var headerBytes [opcua.HeaderSize]byte
-	if _, err := io.ReadFull(c.conn, headerBytes[:]); err != nil {
-		return opcua.MessageHeader{}, nil, err
-	}
-	header, err := opcua.DecodeMessageHeader(headerBytes[:], c.buffer)
+	header, body, err := c.receiveFrame()
 	if err != nil {
-		return opcua.MessageHeader{}, nil, err
-	}
-	body := make([]byte, header.BodySize())
-	if _, err := io.ReadFull(c.conn, body); err != nil {
 		return opcua.MessageHeader{}, nil, err
 	}
 	if header.Type == opcua.MessageTypeError {
@@ -925,19 +931,24 @@ func (c *client) receive() (opcua.MessageHeader, []byte, error) {
 	return header, body, nil
 }
 
-func (c *client) hello(endpointURL string) (opcua.Acknowledge, error) {
-	body, err := opcua.EncodeHello(opcua.Hello{
-		ProtocolVersion:   opcua.ProtocolVersion,
-		ReceiveBufferSize: c.buffer,
-		SendBufferSize:    c.buffer,
-		MaxMessageSize:    1 << 20,
-		MaxChunkCount:     16,
-		EndpointURL:       endpointURL,
-	}, c.limits)
-	if err != nil {
-		return opcua.Acknowledge{}, err
+func (c *client) receiveFrame() (opcua.MessageHeader, []byte, error) {
+	var headerBytes [opcua.HeaderSize]byte
+	if _, err := io.ReadFull(c.conn, headerBytes[:]); err != nil {
+		return opcua.MessageHeader{}, nil, err
 	}
-	if err := c.send(opcua.MessageTypeHello, body); err != nil {
+	header, err := opcua.DecodeMessageHeader(headerBytes[:], c.buffer)
+	if err != nil {
+		return opcua.MessageHeader{}, nil, err
+	}
+	body := make([]byte, header.BodySize())
+	if _, err := io.ReadFull(c.conn, body); err != nil {
+		return opcua.MessageHeader{}, nil, err
+	}
+	return header, body, nil
+}
+
+func (c *client) hello(endpointURL string) (opcua.Acknowledge, error) {
+	if err := c.sendHello(endpointURL); err != nil {
 		return opcua.Acknowledge{}, err
 	}
 	header, response, err := c.receive()
@@ -948,6 +959,89 @@ func (c *client) hello(endpointURL string) (opcua.Acknowledge, error) {
 		return opcua.Acknowledge{}, fmt.Errorf("the server answered a Hello with %s", header.Type)
 	}
 	return opcua.DecodeAcknowledge(response, c.limits)
+}
+
+func (c *client) sendHello(endpointURL string) error {
+	body, err := opcua.EncodeHello(opcua.Hello{
+		ProtocolVersion:   opcua.ProtocolVersion,
+		ReceiveBufferSize: c.buffer,
+		SendBufferSize:    c.buffer,
+		MaxMessageSize:    1 << 20,
+		MaxChunkCount:     16,
+		EndpointURL:       endpointURL,
+	}, c.limits)
+	if err != nil {
+		return err
+	}
+	return c.send(opcua.MessageTypeHello, body)
+}
+
+func checkHelloResource(ctx context.Context, address, endpointURL string) (string, error) {
+	endpoint, err := url.Parse(endpointURL)
+	if err != nil {
+		return "", fmt.Errorf("the fixture needs a valid endpoint URL for the Hello check")
+	}
+	if endpoint.Host == address {
+		return "", fmt.Errorf("the Hello alias check requires a distinct dial and advertised host or port")
+	}
+	wrongPath := *endpoint
+	wrongPath.Path += "/unserved"
+	wrongPath.RawPath = ""
+	wrongQuery := *endpoint
+	wrongQuery.RawQuery += "&unserved=1"
+	wrongScheme := *endpoint
+	wrongScheme.Scheme = "https"
+	for _, test := range []struct {
+		name     string
+		endpoint url.URL
+	}{
+		{"path", wrongPath},
+		{"query", wrongQuery},
+		{"scheme", wrongScheme},
+	} {
+		if err := checkHelloRefusal(ctx, address, test.endpoint.String()); err != nil {
+			return "", fmt.Errorf("Hello %s check: %w", test.name, err)
+		}
+	}
+	endpoint.Host = address
+	return endpoint.String(), nil
+}
+
+func checkHelloRefusal(ctx context.Context, address, endpointURL string) error {
+	conn, err := dialWhenReady(ctx, address)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	c := client{conn: conn, limits: opcua.DefaultBinaryLimits(), buffer: 65536}
+	if err := c.sendHello(endpointURL); err != nil {
+		return err
+	}
+	header, body, err := c.receiveFrame()
+	if err != nil {
+		return err
+	}
+	if header.Type != opcua.MessageTypeError {
+		return fmt.Errorf("the server answered a Hello with %s, want ERR", header.Type)
+	}
+	protocolError, err := opcua.DecodeProtocolError(body, c.limits)
+	if err != nil {
+		return err
+	}
+	if protocolError.Error != opcua.StatusBadTcpEndpointURLInvalid {
+		return fmt.Errorf("the server reported %s, want Bad_TcpEndpointUrlInvalid", protocolError.Error.Hex())
+	}
+	if _, _, err := c.receiveFrame(); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read after ERR = %v, want EOF", err)
+	}
+	return nil
 }
 
 func (c *client) openChannel(lifetime uint32) (opcua.ChannelSecurityToken, error) {

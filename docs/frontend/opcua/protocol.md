@@ -149,6 +149,16 @@ The protocol version is 0; a Hello asking for a higher version is refused with
 is refused with `Bad_TcpEndpointUrlInvalid`, on both the encode and decode
 paths, because a peer can send one regardless of what this adapter would emit.
 
+Before acknowledging a Hello, the listener checks that the URL uses UA-TCP and
+that its path and query identify the configured resource. Malformed URLs and
+unrecognized resources receive `Bad_TcpEndpointUrlInvalid` and the connection
+closes. Either form of the root path is accepted. A valid host alias or
+forwarded port can identify the same resource on the established TCP connection.
+The comparison normalizes equivalent URI escapes and preserves encoded
+delimiters such as `%2F`. [OPC UA Hello](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.2)
+[Connection address](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.3)
+[URI comparison](https://www.rfc-editor.org/rfc/rfc3986.html#section-6.2.2)
+
 An `Error` message's `Reason` is capped at 4096 bytes. It is **truncated** on
 encode rather than suppressed — failing to report an error would be worse than
 reporting it with a shorter reason — and truncation never splits a rune. On

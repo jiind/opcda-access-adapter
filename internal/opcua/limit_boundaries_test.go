@@ -78,12 +78,12 @@ func TestSecurityPolicyURIAtTheByteLimitIsAccepted(t *testing.T) {
 	config := testEndpointConfig()
 
 	config.SecurityPolicyURI = strings.Repeat("u", MaxSecurityPolicyURIBytes)
-	if err := config.validate(); err != nil {
+	if err := config.ValidateForConfiguration(); err != nil {
 		t.Fatalf("a URI of exactly %d bytes was refused: %v", MaxSecurityPolicyURIBytes, err)
 	}
 
 	config.SecurityPolicyURI = strings.Repeat("u", MaxSecurityPolicyURIBytes+1)
-	if err := config.validate(); err == nil {
+	if err := config.ValidateForConfiguration(); err == nil {
 		t.Fatalf("a URI of %d bytes was accepted", MaxSecurityPolicyURIBytes+1)
 	}
 }

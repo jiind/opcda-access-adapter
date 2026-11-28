@@ -41,6 +41,9 @@ before creating a configuration file or starting a listener. The Windows
 fixture passed four refusal cases in all three entry points on 386 and amd64.
 [Advertised endpoint result](validation/compatibility.md#opc-ua-advertised-endpoint-url-validation)
 
+The OPC UA listener checks the requested resource before acknowledging Hello
+and returns `Bad_TcpEndpointUrlInvalid` for malformed or unrecognized URLs.
+
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower
 bounds for arrays. Array Write accepts the Read value object with a matching
 declared VARTYPE. Array dimensions must fit signed 32-bit indices. A

@@ -126,7 +126,7 @@ func (config ListenerConfig) validate() error {
 	// 10000-5 8.3.2 makes it index 1 of the namespace table and index 0 of the
 	// server table -- one identity, configured once. So the endpoint is
 	// validated first and the resolved config is what gets checked.
-	if err := config.Endpoint.validate(); err != nil {
+	if err := config.Endpoint.ValidateForConfiguration(); err != nil {
 		return err
 	}
 	return config.addressSpace().validate()
@@ -527,6 +527,13 @@ func (l *Listener) handleHello(conn net.Conn, state *connectionState, body []byt
 	hello, err := DecodeHello(body, l.config.Binary)
 	if err != nil {
 		return err
+	}
+	resource, err := parseEndpointResource(hello.EndpointURL)
+	if err != nil {
+		return uacpError(StatusBadTcpEndpointURLInvalid, "%s", err)
+	}
+	if resource != l.endpoints.resource {
+		return uacpError(StatusBadTcpEndpointURLInvalid, "EndpointUrl names an unrecognized endpoint resource")
 	}
 	ack, err := NegotiateAcknowledge(hello,
 		l.config.ReceiveBufferSize, l.config.SendBufferSize,

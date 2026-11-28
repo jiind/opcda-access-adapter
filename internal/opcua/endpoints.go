@@ -391,86 +391,150 @@ type EndpointConfig struct {
 // ValidateEndpointURL checks the client address published by the UA-TCP
 // endpoint. Its host and port can differ from the listener's bind address.
 func ValidateEndpointURL(value string) error {
+	_, err := parseEndpointResource(value)
+	return err
+}
+
+type endpointResource struct {
+	path  string
+	query string
+}
+
+func parseEndpointResource(value string) (endpointResource, error) {
 	if value == "" {
-		return fmt.Errorf("the OPC UA endpoint URL is required")
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL is required")
 	}
 	// Clients may use the advertised URL in the UA-TCP Hello message.
 	if len(value) >= MaxEndpointURLBytes {
-		return fmt.Errorf("the OPC UA endpoint URL must be shorter than %d bytes", MaxEndpointURLBytes)
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL must be shorter than %d bytes", MaxEndpointURLBytes)
 	}
 	if !utf8.ValidString(value) || strings.ContainsFunc(value, func(char rune) bool {
 		return unicode.IsSpace(char) || unicode.IsControl(char)
 	}) {
-		return fmt.Errorf("the OPC UA endpoint URL must be a valid URL")
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL must be a valid URL")
 	}
 	endpoint, err := url.Parse(value)
 	if err != nil {
 		// The parse error can include the original URL and its user information.
-		return fmt.Errorf("the OPC UA endpoint URL must be a valid URL")
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL must be a valid URL")
 	}
 	if endpoint.Scheme != "opc.tcp" {
-		return fmt.Errorf("the OPC UA endpoint URL must use the opc.tcp scheme")
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL must use the opc.tcp scheme")
 	}
 	if endpoint.User != nil {
-		return fmt.Errorf("the OPC UA endpoint URL must omit user information")
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL must omit user information")
 	}
 	host := endpoint.Hostname()
 	if host == "" {
-		return fmt.Errorf("the OPC UA endpoint URL requires a host")
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL requires a host")
 	}
 	address, parseErr := netip.ParseAddr(host)
 	if strings.HasPrefix(endpoint.Host, "[") {
 		if parseErr != nil || !address.Is6() {
-			return fmt.Errorf("the OPC UA endpoint URL requires a valid bracketed IPv6 address")
+			return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL requires a valid bracketed IPv6 address")
 		}
 	} else if strings.ContainsAny(host, "[]:") {
-		return fmt.Errorf("the OPC UA endpoint URL requires a valid host name or bracketed IPv6 address")
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL requires a valid host name or bracketed IPv6 address")
 	}
 	if host == "*" || address.Unmap().IsUnspecified() {
-		return fmt.Errorf("the OPC UA endpoint URL requires a concrete host address")
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL requires a concrete host address")
 	}
 	if port := endpoint.Port(); port != "" || strings.HasSuffix(endpoint.Host, ":") {
 		number, err := strconv.ParseUint(port, 10, 16)
 		if err != nil || number == 0 {
-			return fmt.Errorf("the OPC UA endpoint URL port must be between 1 and 65535 if specified")
+			return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL port must be between 1 and 65535 if specified")
 		}
 	}
-	return nil
+	// This adapter serves a single resource on the TCP socket. Host and port
+	// may name an alias or forwarded address. Compare the resource components.
+	path := endpoint.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	path, pathOK := normalizeEndpointEscapes(path)
+	query, queryOK := normalizeEndpointEscapes(endpoint.RawQuery)
+	if !pathOK || !queryOK {
+		return endpointResource{}, fmt.Errorf("the OPC UA endpoint URL contains an invalid percent escape")
+	}
+	return endpointResource{path: path, query: query}, nil
 }
 
-func (config EndpointConfig) validate() error {
-	if err := ValidateEndpointURL(config.EndpointURL); err != nil {
-		return err
+// normalizeEndpointEscapes folds hexadecimal digit case and decodes only
+// unreserved characters (RFC 3986 sections 2.1–2.3). An encoded slash stays
+// distinct from a path separator.
+func normalizeEndpointEscapes(value string) (string, bool) {
+	if !strings.Contains(value, "%") {
+		return value, true
+	}
+	const hex = "0123456789ABCDEF"
+	var normalized strings.Builder
+	normalized.Grow(len(value))
+	for index := 0; index < len(value); index++ {
+		if value[index] != '%' {
+			normalized.WriteByte(value[index])
+			continue
+		}
+		if len(value)-index < 3 {
+			return "", false
+		}
+		decoded, err := url.PathUnescape(value[index : index+3])
+		if err != nil {
+			return "", false
+		}
+		octet := decoded[0]
+		switch {
+		case octet >= 'a' && octet <= 'z', octet >= 'A' && octet <= 'Z', octet >= '0' && octet <= '9', strings.ContainsRune("-._~", rune(octet)):
+			normalized.WriteByte(octet)
+		default:
+			normalized.WriteByte('%')
+			normalized.WriteByte(hex[octet>>4])
+			normalized.WriteByte(hex[octet&0xf])
+		}
+		index += 2
+	}
+	return normalized.String(), true
+}
+
+func (config EndpointConfig) validate() (endpointResource, error) {
+	resource, err := parseEndpointResource(config.EndpointURL)
+	if err != nil {
+		return endpointResource{}, err
 	}
 	if config.ApplicationURI == "" {
-		return fmt.Errorf("an application URI is required")
+		return endpointResource{}, fmt.Errorf("an application URI is required")
 	}
 	if config.SecurityPolicyURI == "" {
-		return fmt.Errorf("a security policy URI is required; the known URIs are published " +
+		return endpointResource{}, fmt.Errorf("a security policy URI is required; the known URIs are published " +
 			"at https://profiles.opcfoundation.org/, which OPC 10000-7 clause 1 points to " +
 			"rather than listing")
 	}
 	if len(config.SecurityPolicyURI) > MaxSecurityPolicyURIBytes {
-		return fmt.Errorf("the security policy URI must not exceed %d bytes", MaxSecurityPolicyURIBytes)
+		return endpointResource{}, fmt.Errorf("the security policy URI must not exceed %d bytes", MaxSecurityPolicyURIBytes)
 	}
-	return nil
+	return resource, nil
 }
 
-func (config EndpointConfig) ValidateForConfiguration() error { return config.validate() }
+func (config EndpointConfig) ValidateForConfiguration() error {
+	_, err := config.validate()
+	return err
+}
 
 // EndpointService answers GetEndpoints. It publishes exactly one endpoint,
 // because the adapter serves one source over one listener.
 type EndpointService struct {
 	config   EndpointConfig
 	endpoint EndpointDescription
+	resource endpointResource
 }
 
 func NewEndpointService(config EndpointConfig) (*EndpointService, error) {
-	if err := config.validate(); err != nil {
+	resource, err := config.validate()
+	if err != nil {
 		return nil, err
 	}
 	return &EndpointService{
-		config: config,
+		config:   config,
+		resource: resource,
 		endpoint: EndpointDescription{
 			EndpointURL: config.EndpointURL,
 			Server: ApplicationDescription{

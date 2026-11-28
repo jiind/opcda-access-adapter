@@ -28,6 +28,7 @@ func TestEndpointServiceRejectsUnusableAdvertisedURLs(t *testing.T) {
 		{"unbracketed IPv6", "opc.tcp://::1:4840"},
 		{"bracketed host name", "opc.tcp://[localhost]:4840"},
 		{"space in path", pathPrefix + "line 1"},
+		{"invalid query escape", pathPrefix + "line?view=%2"},
 		{"invalid UTF-8", pathPrefix + "\xff"},
 		{"at the byte limit", pathPrefix + strings.Repeat("x", MaxEndpointURLBytes-len(pathPrefix))},
 	} {

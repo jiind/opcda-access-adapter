@@ -137,19 +137,7 @@ func (c *testClient) hello() Acknowledge { return c.helloWithMaxMessage(1 << 20)
 // OPC 10000-6 Table 74 makes a limit the server has to answer within.
 func (c *testClient) helloWithMaxMessage(maxMessage uint32) Acknowledge {
 	c.t.Helper()
-	body, err := EncodeHello(Hello{
-		ProtocolVersion:   ProtocolVersion,
-		ReceiveBufferSize: 65536,
-		SendBufferSize:    65536,
-		MaxMessageSize:    maxMessage,
-		MaxChunkCount:     8,
-		EndpointURL:       "opc.tcp://127.0.0.1:4840",
-	}, c.limits)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	c.send(MessageTypeHello, ChunkFinal, body)
-
+	c.sendHello(testEndpointConfig().EndpointURL, maxMessage)
 	header, response, err := c.receive()
 	if err != nil {
 		c.t.Fatalf("receive Acknowledge: %v", err)
@@ -162,6 +150,22 @@ func (c *testClient) helloWithMaxMessage(maxMessage uint32) Acknowledge {
 		c.t.Fatal(err)
 	}
 	return ack
+}
+
+func (c *testClient) sendHello(endpointURL string, maxMessage uint32) {
+	c.t.Helper()
+	body, err := EncodeHello(Hello{
+		ProtocolVersion:   ProtocolVersion,
+		ReceiveBufferSize: 65536,
+		SendBufferSize:    65536,
+		MaxMessageSize:    maxMessage,
+		MaxChunkCount:     8,
+		EndpointURL:       endpointURL,
+	}, c.limits)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.send(MessageTypeHello, ChunkFinal, body)
 }
 
 // openChannel sends an OPN and returns the decoded response.
@@ -429,6 +433,70 @@ func TestListenerRejectsASecondHello(t *testing.T) {
 	// The connection is then closed.
 	if _, _, err := client.receive(); err == nil {
 		t.Fatal("the connection stayed open after the error")
+	}
+}
+
+func TestListenerValidatesTheHelloEndpointResource(t *testing.T) {
+	config := testListenerConfig()
+	config.Endpoint.EndpointURL = "opc.tcp://server.example:4840/fixture/%7epart%2Fline?view=fixture%2fDA"
+	_, address := startTestListener(t, config)
+
+	for _, test := range []struct {
+		name string
+		url  string
+	}{
+		{"different path", "opc.tcp://server.example:4840/unserved?view=fixture%2FDA"},
+		{"different path case", "opc.tcp://server.example:4840/Fixture/~part%2Fline?view=fixture%2FDA"},
+		{"path separator", "opc.tcp://server.example:4840/fixture/~part/line?view=fixture%2FDA"},
+		{"different query", "opc.tcp://server.example:4840/fixture/~part%2Fline?view=other"},
+		{"malformed query", "opc.tcp://server.example:4840/fixture/~part%2Fline?view=fixture%2"},
+		{"wrong scheme", "https://server.example:4840/fixture/~part%2Fline?view=fixture%2FDA"},
+		{"missing endpoint", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := dialTestClient(t, address)
+			client.sendHello(test.url, 1<<20)
+			header, body, err := client.receive()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if header.Type != MessageTypeError {
+				t.Fatalf("got %s, want ERR", header.Type)
+			}
+			protocolError, err := DecodeProtocolError(body, client.limits)
+			if err != nil || protocolError.Error != StatusBadTcpEndpointURLInvalid {
+				t.Fatalf("got %+v (%v), want Bad_TcpEndpointUrlInvalid", protocolError, err)
+			}
+			if _, _, err := client.receive(); !errors.Is(err, io.EOF) {
+				t.Fatalf("read after ERR = %v, want EOF", err)
+			}
+		})
+	}
+
+	for _, endpointURL := range []string{
+		config.Endpoint.EndpointURL,
+		"opc.tcp://[::1]:49500/fixture/~part%2fline?view=fixture%2FDA",
+	} {
+		client := dialTestClient(t, address)
+		client.sendHello(endpointURL, 1<<20)
+		if header, _, err := client.receive(); err != nil || header.Type != MessageTypeAcknowledge {
+			t.Fatalf("Hello for %s gave %s, %v", endpointURL, header.Type, err)
+		}
+	}
+}
+
+func TestListenerRecognizesBothRootEndpointForms(t *testing.T) {
+	for _, suffix := range []string{"", "/"} {
+		config := testListenerConfig()
+		config.Endpoint.EndpointURL = "opc.tcp://server.example:4840" + suffix
+		_, address := startTestListener(t, config)
+		for _, targetSuffix := range []string{"", "/"} {
+			client := dialTestClient(t, address)
+			client.sendHello("opc.tcp://"+address+targetSuffix, 1<<20)
+			if header, _, err := client.receive(); err != nil || header.Type != MessageTypeAcknowledge {
+				t.Fatalf("root Hello with path %q gave %s, %v", targetSuffix, header.Type, err)
+			}
+		}
 	}
 }
 

@@ -19,7 +19,7 @@ This page summarizes current coverage and release prerequisites.
 | MCP stdio | Nine DA tools, explicit selection, bounded stdio, group ownership, and EOF cleanup | [MCP API](frontend/mcp/README.md) |
 | Setup | Registration-only detection, explicit configuration, foreground execution, LocalService for network frontends | [Setup](operations/setup.md) |
 | Item properties | DA queries and UA Table A.1 mapping | [ADR-0018](design/adr/0018-da-item-properties.md) |
-| SAFEARRAY | Shape-preserving Read/Write and frontend encodings, with fixture coverage for zero-based one-dimensional `VT_I4` and `VT_BSTR` on 386 and amd64 | [Fixture result](validation/compatibility.md#recorded-result-safearray-round-trips) |
+| SAFEARRAY | Shape-preserving Read/Write and frontend encodings. On 386 and amd64, the fixture covered zero-based `VT_I4` and `VT_BSTR` vectors and two-dimensional `VT_I4` arrays with signed lower bounds | [Fixture result](validation/compatibility.md#recorded-result-safearray-round-trips) |
 | Distribution tooling | Windows archives, checksums, version metadata, attestations; no published release | [Release procedure](operations/releasing.md) |
 
 HTTP remains the default. MCP is inactive until selected explicitly. Write is
@@ -58,7 +58,7 @@ and refreshes it when a later Read or notification reports a change.
 | asyncua, open62541, OPC Foundation .NET | UA client behavior over a scripted DA source; all three gated in CI | No DA-side or conformance proof |
 | MCP stdio | Independent Python client on both architectures, including same-session recovery, explicit resubscription, and group release | Pinned fixture and one stdio client. [MCP results](validation/compatibility.md#recorded-result-mcp-stdio-and-opc-foundation-fixture) |
 | OPC UA shared ItemID | Two client handles receive initial, changed, and restored values from the same fixture item on both architectures. A repeated handle is refused in the same request | One writable scalar fixture item. [Subscription result](validation/compatibility.md#opc-ua-subscription-result) |
-| SAFEARRAY notifications | gRPC and MCP carry changed and restored Int32 and BSTR arrays. OPC UA Publish carries changed and restored Int32 arrays. Both architectures passed | Zero-based one-dimensional fixture data. [Array results](validation/compatibility.md#recorded-result-safearray-round-trips) |
+| SAFEARRAY notifications | gRPC and MCP carried changed and restored vectors and two-dimensional Int32 arrays. OPC UA Publish carried zero-based arrays and returned `Bad_NotSupported` for nonzero lower bounds. Both architectures passed | [Array results](validation/compatibility.md#two-dimensional-arrays-and-signed-lower-bounds) |
 | Windows unit and ABI tests | Both architectures, memory layouts, VARIANT/BSTR/SAFEARRAY handling | Unit coverage is not source interoperability |
 
 [Compatibility evidence](validation/compatibility.md) records exact versions, commits,
@@ -165,8 +165,8 @@ delivery, and restoration.
 3. Record evidence for the revision proposed for release, then complete the
    [release checklist](operations/releasing.md#publishing).
 
-Further compatibility work includes real SAFEARRAYs with multiple dimensions
-or nonzero lower bounds, more authorized vendor installations, sources without
+Further compatibility work includes more SAFEARRAY element types and shapes,
+more authorized vendor installations, sources without
 optional DA interfaces, and vendor-specific disconnect HRESULTs. UA Expert
 remains untested. Signed/encrypted UA policies,
 new source protocols, storage, and a plugin framework are outside the current

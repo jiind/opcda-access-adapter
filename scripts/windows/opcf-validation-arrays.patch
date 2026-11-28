@@ -1,0 +1,115 @@
+diff --git a/Source/Shared/SampleDevice/COpcDaDeviceItem.cpp b/Source/Shared/SampleDevice/COpcDaDeviceItem.cpp
+--- a/Source/Shared/SampleDevice/COpcDaDeviceItem.cpp
++++ b/Source/Shared/SampleDevice/COpcDaDeviceItem.cpp
+@@ -482,1 +482,7 @@
+-		if (!m_cValue.Get(cValue))
++		const VARIANT& array = m_cValidationArray.GetRef();
++		if (array.vt != VT_EMPTY)
++		{
++			const HRESULT result = VariantCopy(&cValue, &array);
++			if (FAILED(result)) return result;
++		}
++		else if (!m_cValue.Get(cValue))
+@@ -815,1 +821,10 @@
+-		m_cValue.Set(cValue);
++		VARIANT& array = m_cValidationArray.GetRef();
++		if (array.vt != VT_EMPTY)
++		{
++			const HRESULT result = VariantCopy(&array, &cValue);
++			if (FAILED(result)) return result;
++		}
++		else
++		{
++			m_cValue.Set(cValue);
++		}
+@@ -917,1 +932,2 @@
+-    m_cValue.Clear();
++    m_cValue.Clear();
++    m_cValidationArray.Clear();
+@@ -980,1 +996,31 @@
+-	m_vtDataType = OpcXml::GetVarType(m_cValue.eType);
++	m_vtDataType = OpcXml::GetVarType(m_cValue.eType);
++
++	// Seed these two fixture items directly in OLE Automation storage.
++	const bool matrix = m_cItemID == _T("ValidationArrays/Matrix");
++	const bool offset = m_cItemID == _T("ValidationArrays/OffsetMatrix");
++	if (matrix || offset)
++	{
++		const LONG rowBase = offset ? 1 : 0;
++		const LONG columnBase = offset ? -2 : 0;
++		SAFEARRAYBOUND bounds[2] = {{2, rowBase}, {3, columnBase}};
++		SAFEARRAY* data = SafeArrayCreate(VT_I4, 2, bounds);
++		if (data == NULL) return false;
++
++		for (LONG row = 0; row < 2; ++row)
++		{
++			for (LONG column = 0; column < 3; ++column)
++			{
++				LONG index[2] = {rowBase + row, columnBase + column};
++				LONG value = row * 10 + column;
++				if (FAILED(SafeArrayPutElement(data, index, &value)))
++				{
++					SafeArrayDestroy(data);
++					return false;
++				}
++			}
++		}
++
++		VARIANT& array = m_cValidationArray.GetRef();
++		array.vt = VT_ARRAY | VT_I4;
++		array.parray = data;
++	}
+diff --git a/Source/Shared/SampleDevice/COpcDaDeviceItem.h b/Source/Shared/SampleDevice/COpcDaDeviceItem.h
+--- a/Source/Shared/SampleDevice/COpcDaDeviceItem.h
++++ b/Source/Shared/SampleDevice/COpcDaDeviceItem.h
+@@ -39,1 +39,2 @@
+-#include "COpcDaTypeDictionary.h"
++#include "COpcDaTypeDictionary.h"
++#include "COpcVariant.h"
+@@ -282,1 +283,2 @@
+-	OpcXml::AnyType     m_cValue;        //2
++	OpcXml::AnyType     m_cValue;        //2
++    COpcVariant        m_cValidationArray;
+diff --git a/Source/Shared/SampleServerClasses/COpcDaGroupItem.cpp b/Source/Shared/SampleServerClasses/COpcDaGroupItem.cpp
+--- a/Source/Shared/SampleServerClasses/COpcDaGroupItem.cpp
++++ b/Source/Shared/SampleServerClasses/COpcDaGroupItem.cpp
+@@ -439,1 +439,28 @@
+-// HasChanged
++static bool ValidationArrayValuesEqual(SAFEARRAY* left, SAFEARRAY* right)
++{
++    if (left == right) return true;
++    if (left == NULL || right == NULL || left->cDims == 0 || left->cDims != right->cDims ||
++        left->cbElements != sizeof(LONG) || right->cbElements != sizeof(LONG)) return false;
++
++    size_t bytes = sizeof(LONG);
++    for (UINT index = 0; index < left->cDims; ++index)
++    {
++        const SAFEARRAYBOUND& bound = left->rgsabound[index];
++        const SAFEARRAYBOUND& other = right->rgsabound[index];
++        if (bound.lLbound != other.lLbound || bound.cElements != other.cElements) return false;
++        if (bound.cElements != 0 && bytes > static_cast<size_t>(-1) / bound.cElements) return false;
++        bytes *= bound.cElements;
++    }
++
++    if (bytes == 0) return true;
++    void* leftData = NULL;
++    if (FAILED(SafeArrayAccessData(left, &leftData))) return false;
++    void* rightData = NULL;
++    const bool rightLocked = SUCCEEDED(SafeArrayAccessData(right, &rightData));
++    const bool equal = rightLocked && memcmp(leftData, rightData, bytes) == 0;
++    if (rightLocked) SafeArrayUnaccessData(right);
++    SafeArrayUnaccessData(left);
++    return equal;
++}
++
++// HasChanged
+@@ -451,1 +478,8 @@
+-    // check if it has changed at all.
++    // The two native fixture arrays are compared with their full shape.
++    if ((m_cItemID == _T("ValidationArrays/Matrix") || m_cItemID == _T("ValidationArrays/OffsetMatrix")) &&
++        cNewValue.vDataValue.vt == (VT_ARRAY | VT_I4) && cOldValue.vDataValue.vt == (VT_ARRAY | VT_I4))
++    {
++        return !ValidationArrayValuesEqual(cNewValue.vDataValue.parray, cOldValue.vDataValue.parray);
++    }
++
++    // check if it has changed at all.

@@ -83,9 +83,10 @@ through the encoder instead of through a cache. One dimension out of zero is
 enough to refuse the whole value, because publishing the others and silently
 re-basing that one is the same loss in a smaller place.
 
-The [executed fixture result](../../validation/compatibility.md#recorded-result-safearray-round-trips)
-covers zero-based one-dimensional `VT_I4` and `VT_BSTR` arrays. Unit tests
-cover the refusal of arrays with nonzero lower bounds.
+The Windows fixture verified zero-based `VT_I4` and `VT_BSTR` vectors
+and a zero-based 2×3 `VT_I4` array. Read and Publish returned a status-only
+`Bad_NotSupported` for the matrix with a nonzero lower bound.
+[Executed fixture results](../../validation/compatibility.md#two-dimensional-arrays-and-signed-lower-bounds)
 
 `VT_EMPTY` and `VT_NULL` have no row. The adapter maps them to a DataValue with
 no value; this is an adapter decision recorded in ADR-0016.

@@ -1209,7 +1209,7 @@ function Test-OptionalDAInterfaces {
                 try {
                     Invoke-NativeProcess -FilePath $script:OPCUAProbeExecutable -ArgumentList @(
                         '-address', "127.0.0.1:$port", '-endpoint-url', "opc.tcp://127.0.0.1:$port",
-                        '-security-policy-uri', 'http://opcfoundation.org/UA/SecurityPolicy#None',
+                        '-security-policy-uri', $env:OPCDA_OPCUA_SECURITY_POLICY_URI,
                         '-write-enabled', '-optional-interfaces', $profile
                     ) -TimeoutSeconds 70
                 }

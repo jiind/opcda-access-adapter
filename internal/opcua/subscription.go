@@ -1111,6 +1111,10 @@ func (s *SubscriptionService) lookup(sessionToken string, id uint32, now time.Ti
 // full set. The DA core never resubscribes on its own, so doing it here is
 // explicit rather than hidden.
 func (s *SubscriptionService) CreateMonitoredItems(ctx context.Context, sessionToken string, request CreateMonitoredItemsRequest, now time.Time) (CreateMonitoredItemsResponse, error) {
+	return s.createMonitoredItems(ctx, sessionToken, request, now, nil)
+}
+
+func (s *SubscriptionService) createMonitoredItems(ctx context.Context, sessionToken string, request CreateMonitoredItemsRequest, now time.Time, checkResponseSize func() error) (CreateMonitoredItemsResponse, error) {
 	if !request.TimestampsToReturn.Valid() {
 		return CreateMonitoredItemsResponse{}, uacpError(StatusBadTimestampsToReturnInvalid,
 			"timestampsToReturn %d is not one of the four Table 180 values",
@@ -1129,6 +1133,11 @@ func (s *SubscriptionService) CreateMonitoredItems(ctx context.Context, sessionT
 	if len(subscription.items)+len(request.ItemsToCreate) > s.limits.MaxMonitoredItems {
 		return CreateMonitoredItemsResponse{}, uacpError(StatusBadTooManyMonitoredItems,
 			"the %d monitored item limit would be exceeded", s.limits.MaxMonitoredItems)
+	}
+	if checkResponseSize != nil {
+		if err := checkResponseSize(); err != nil {
+			return CreateMonitoredItemsResponse{}, err
+		}
 	}
 	s.releaseInvalidatedDASubscription(ctx, subscription, now)
 
@@ -1505,6 +1514,10 @@ func (subscription *uaSubscription) removesDARegistration(removed []*monitoredIt
 // DeleteMonitoredItems removes items and updates a live DA group on its
 // current connection.
 func (s *SubscriptionService) DeleteMonitoredItems(ctx context.Context, sessionToken string, request DeleteMonitoredItemsRequest, now time.Time) (DeleteMonitoredItemsResponse, error) {
+	return s.deleteMonitoredItems(ctx, sessionToken, request, now, nil)
+}
+
+func (s *SubscriptionService) deleteMonitoredItems(ctx context.Context, sessionToken string, request DeleteMonitoredItemsRequest, now time.Time, checkResponseSize func() error) (DeleteMonitoredItemsResponse, error) {
 	if len(request.MonitoredItemIDs) == 0 {
 		return DeleteMonitoredItemsResponse{}, uacpError(StatusBadNothingToDo, "no monitored items were named")
 	}
@@ -1513,6 +1526,11 @@ func (s *SubscriptionService) DeleteMonitoredItems(ctx context.Context, sessionT
 	subscription, err := s.lookup(sessionToken, request.SubscriptionID, now)
 	if err != nil {
 		return DeleteMonitoredItemsResponse{}, err
+	}
+	if checkResponseSize != nil {
+		if err := checkResponseSize(); err != nil {
+			return DeleteMonitoredItemsResponse{}, err
+		}
 	}
 
 	results := make([]StatusCode, len(request.MonitoredItemIDs))

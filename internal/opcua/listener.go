@@ -804,34 +804,18 @@ func (l *Listener) handleSecureMessage(conn net.Conn, state *connectionState, ch
 	// A decoding failure means the stream cannot be trusted and closes the
 	// connection. A service failure is reported as a ServiceFault, which leaves
 	// the channel open because the channel itself is healthy.
-	serviceBody, requestHandle, serviceErr, fatal := l.dispatchService(parts.ChannelID, identifier, decoder)
+	reply, serviceErr, fatal := l.dispatchService(parts.ChannelID, identifier, decoder)
 	if fatal != nil {
 		return fatal
 	}
 	if serviceErr != nil {
-		status := StatusBadInternalError
-		var codecErr *CodecError
-		if errors.As(serviceErr, &codecErr) {
-			status = codecErr.Status
-		}
-		encoder, encodeErr := NewEncoder(l.config.Binary)
-		if encodeErr != nil {
-			return encodeErr
-		}
-		encoder.WriteServiceFault(NewServiceFault(requestHandle, status, time.Now().UTC()))
-		if serviceBody, encodeErr = encoder.Bytes(); encodeErr != nil {
-			return encodeErr
-		}
+		return l.writeServiceFault(conn, state, parts, reply.requestHandle, serviceErr)
 	}
-	return l.writeSecureMessage(conn, state, MessageTypeSecure, parts.Token, parts.Sequence.RequestID, serviceBody, "", false)
-}
-
-// requireActivatedSession resolves the session a request claims and refuses one
-// that was created but never activated. OPC 10000-4 defines
-// Bad_SessionNotActivated for exactly that state, so a client cannot skip
-// ActivateSession and still read the address space.
-func (l *Listener) requireActivatedSession(header RequestHeader, channelID uint32, now time.Time) error {
-	_, err := l.activatedSession(header, channelID, now)
+	err = l.writeSecureMessage(conn, state, MessageTypeSecure, parts.Token, parts.Sequence.RequestID, reply.body, "", false)
+	if err != nil && !reply.createdSession.IsNull() {
+		// A client cannot activate a session whose token it never received.
+		_ = l.sessions.Close(reply.createdSession, parts.ChannelID, time.Now().UTC())
+	}
 	return err
 }
 
@@ -853,17 +837,17 @@ func (l *Listener) sessionSecurity(channelID uint32) (SessionSecurity, error) {
 	}, nil
 }
 
-// activatedSession resolves the session and returns an opaque key identifying
-// it, so a subscription can be tied to the session that created it.
-func (l *Listener) activatedSession(header RequestHeader, channelID uint32, now time.Time) (string, error) {
+// activatedSession resolves the session a request claims and refuses one
+// that was created but never activated.
+func (l *Listener) activatedSession(header RequestHeader, channelID uint32, now time.Time) (SessionInfo, error) {
 	session, err := l.sessions.Lookup(header.AuthenticationToken, channelID, now)
 	if err != nil {
-		return "", err
+		return SessionInfo{}, err
 	}
 	if !session.Activated {
-		return "", uacpError(StatusBadSessionNotActivated, "the session has not been activated")
+		return SessionInfo{}, uacpError(StatusBadSessionNotActivated, "the session has not been activated")
 	}
-	return session.Key(), nil
+	return session, nil
 }
 
 // AddressSpace exposes the served address space. With a DA runtime attached the
@@ -890,38 +874,56 @@ var errNoDataSource = &CodecError{
 // StatusBadInternalError is from the OPC Foundation StatusCode list.
 const StatusBadInternalError StatusCode = 0x80020000
 
-// dispatchService decodes and runs one service. It reports the encoded response,
-// the request handle to echo in a fault, a service-level failure, and a fatal
-// error that must close the connection.
-func (l *Listener) dispatchService(channelID uint32, identifier uint32, decoder *Decoder) ([]byte, uint32, error, error) {
+type serviceReply struct {
+	body           []byte
+	requestHandle  uint32
+	createdSession NodeID
+}
+
+// dispatchService decodes and runs one service. It distinguishes a service
+// failure from a fatal error that must close the connection.
+func (l *Listener) dispatchService(channelID uint32, identifier uint32, decoder *Decoder) (serviceReply, error, error) {
+	var reply serviceReply
 	now := time.Now().UTC()
 	encoder, err := NewEncoder(l.config.Binary)
 	if err != nil {
-		return nil, 0, nil, err
+		return reply, nil, err
+	}
+	requireSession := func(header RequestHeader) (string, error) {
+		reply.requestHandle = header.RequestHandle
+		session, err := l.activatedSession(header, channelID, now)
+		if err != nil {
+			return "", err
+		}
+		encoder.maxResponseMessageSize = session.MaxResponseMessageSize
+		return session.Key(), nil
 	}
 	switch identifier {
 	case GetEndpointsRequestEncodingID:
 		request, requestErr := decoder.ReadGetEndpointsRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
 		encoder.WriteGetEndpointsResponse(l.endpoints.GetEndpoints(request, now))
 
 	case CreateSessionRequestEncodingID:
 		request, requestErr := decoder.ReadCreateSessionRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
+		reply.requestHandle = request.Header.RequestHandle
 		// Both the nonce rule and the channel binding depend on the security
 		// of the channel the request arrived on.
 		security, securityErr := l.sessionSecurity(channelID)
 		if securityErr != nil {
-			return nil, request.Header.RequestHandle, securityErr, nil
+			return reply, securityErr, nil
 		}
 		session, serverNonce, createErr := l.sessions.Create(channelID, security, request, now)
 		if createErr != nil {
-			return nil, request.Header.RequestHandle, createErr, nil
+			return reply, createErr, nil
 		}
+		reply.createdSession = session.AuthenticationToken
+		encoder.maxResponseMessageSize = session.MaxResponseMessageSize
 		encoder.WriteCreateSessionResponse(CreateSessionResponse{
 			Header: ResponseHeader{
 				Timestamp: now, RequestHandle: request.Header.RequestHandle,
@@ -940,17 +942,21 @@ func (l *Listener) dispatchService(channelID uint32, identifier uint32, decoder 
 	case ActivateSessionRequestEncodingID:
 		request, requestErr := decoder.ReadActivateSessionRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
+		reply.requestHandle = request.Header.RequestHandle
 		security, securityErr := l.sessionSecurity(channelID)
 		if securityErr != nil {
-			return nil, request.Header.RequestHandle, securityErr, nil
+			return reply, securityErr, nil
 		}
 		serverNonce, activateErr := l.sessions.Activate(request.Header.AuthenticationToken,
 			channelID, security, request, l.config.Endpoint.AnonymousPolicyID, now)
 		if activateErr != nil {
-			return nil, request.Header.RequestHandle, activateErr, nil
+			return reply, activateErr, nil
 		}
+		// With SecurityPolicy None, both ActivateSession and CloseSession
+		// responses are fixed and shorter than the CreateSession response
+		// already accepted by this session.
 		encoder.WriteActivateSessionResponse(ActivateSessionResponse{
 			Header: ResponseHeader{
 				Timestamp: now, RequestHandle: request.Header.RequestHandle,
@@ -964,12 +970,13 @@ func (l *Listener) dispatchService(channelID uint32, identifier uint32, decoder 
 	case CloseSessionRequestEncodingID:
 		request, requestErr := decoder.ReadCloseSessionRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
+		reply.requestHandle = request.Header.RequestHandle
 		// The subscriptions are released by the session-end hook rather than
 		// here, so every route that ends a session releases them.
 		if closeErr := l.sessions.Close(request.Header.AuthenticationToken, channelID, now); closeErr != nil {
-			return nil, request.Header.RequestHandle, closeErr, nil
+			return reply, closeErr, nil
 		}
 		encoder.WriteCloseSessionResponse(CloseSessionResponse{Header: ResponseHeader{
 			Timestamp: now, RequestHandle: request.Header.RequestHandle,
@@ -979,172 +986,195 @@ func (l *Listener) dispatchService(channelID uint32, identifier uint32, decoder 
 	case BrowseRequestEncodingID:
 		request, requestErr := decoder.ReadBrowseRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		session, sessionErr := l.activatedSession(request.Header, channelID, now)
+		session, sessionErr := requireSession(request.Header)
 		if sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+			return reply, sessionErr, nil
 		}
-		response, browseErr := l.browse.Browse(context.Background(), session, request, now)
-		if browseErr != nil {
-			return nil, request.Header.RequestHandle, browseErr, nil
+		_, browseErr := l.browse.browse(context.Background(), session, request, now, func(response BrowseResponse) error {
+			encoder.WriteBrowseResponse(response)
+			return encoder.Err()
+		})
+		// Encoding errors are classified below after the service has rolled
+		// back any changes to continuation points.
+		if browseErr != nil && encoder.Err() == nil {
+			return reply, browseErr, nil
 		}
-		encoder.WriteBrowseResponse(response)
 
 	case BrowseNextRequestEncodingID:
 		request, requestErr := decoder.ReadBrowseNextRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		session, sessionErr := l.activatedSession(request.Header, channelID, now)
+		session, sessionErr := requireSession(request.Header)
 		if sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+			return reply, sessionErr, nil
 		}
-		response, browseErr := l.browse.BrowseNext(session, request, now)
-		if browseErr != nil {
-			return nil, request.Header.RequestHandle, browseErr, nil
+		_, browseErr := l.browse.browseNext(session, request, now, func(response BrowseNextResponse) error {
+			encoder.WriteBrowseNextResponse(response)
+			return encoder.Err()
+		})
+		if browseErr != nil && encoder.Err() == nil {
+			return reply, browseErr, nil
 		}
-		encoder.WriteBrowseNextResponse(response)
 
 	case ReadRequestEncodingID:
 		request, requestErr := decoder.ReadReadRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		if sessionErr := l.requireActivatedSession(request.Header, channelID, now); sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+		if _, sessionErr := requireSession(request.Header); sessionErr != nil {
+			return reply, sessionErr, nil
 		}
 		if l.data == nil {
-			return nil, request.Header.RequestHandle, errNoDataSource, nil
+			return reply, errNoDataSource, nil
 		}
 		response, readErr := l.data.Read(context.Background(), request, now)
 		if readErr != nil {
-			return nil, request.Header.RequestHandle, readErr, nil
+			return reply, readErr, nil
 		}
 		encoder.WriteReadResponse(response)
 
 	case WriteRequestEncodingID:
 		request, requestErr := decoder.ReadWriteRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		if sessionErr := l.requireActivatedSession(request.Header, channelID, now); sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+		if _, sessionErr := requireSession(request.Header); sessionErr != nil {
+			return reply, sessionErr, nil
 		}
 		if l.data == nil {
-			return nil, request.Header.RequestHandle, errNoDataSource, nil
+			return reply, errNoDataSource, nil
+		}
+		if count := len(request.NodesToWrite); count <= l.config.DataAccess.MaxNodesPerWrite {
+			if sizeErr := encoder.checkFixedResultsSize(WriteResponseEncodingID, count, 4); sizeErr != nil {
+				return reply, sizeErr, nil
+			}
 		}
 		response, writeErr := l.data.Write(context.Background(), request, now)
 		if writeErr != nil {
-			return nil, request.Header.RequestHandle, writeErr, nil
+			return reply, writeErr, nil
 		}
 		encoder.WriteWriteResponse(response)
 
 	case CreateSubscriptionRequestEncodingID:
 		request, requestErr := decoder.ReadCreateSubscriptionRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		session, sessionErr := l.activatedSession(request.Header, channelID, now)
+		session, sessionErr := requireSession(request.Header)
 		if sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+			return reply, sessionErr, nil
 		}
 		if l.subs == nil {
-			return nil, request.Header.RequestHandle, errNoDataSource, nil
+			return reply, errNoDataSource, nil
 		}
 		response, createErr := l.subs.CreateSubscription(session, request, now)
 		if createErr != nil {
-			return nil, request.Header.RequestHandle, createErr, nil
+			return reply, createErr, nil
 		}
 		encoder.WriteCreateSubscriptionResponse(response)
 
 	case CreateMonitoredItemsRequestEncodingID:
 		request, requestErr := decoder.ReadCreateMonitoredItemsRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		session, sessionErr := l.activatedSession(request.Header, channelID, now)
+		session, sessionErr := requireSession(request.Header)
 		if sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+			return reply, sessionErr, nil
 		}
 		if l.subs == nil {
-			return nil, request.Header.RequestHandle, errNoDataSource, nil
+			return reply, errNoDataSource, nil
 		}
-		response, createErr := l.subs.CreateMonitoredItems(context.Background(), session, request, now)
+		response, createErr := l.subs.createMonitoredItems(context.Background(), session, request, now, func() error {
+			// The result fields have fixed widths, including the null FilterResult.
+			const monitoredItemResultBytes = 4 + 4 + 8 + 4 + 3
+			return encoder.checkFixedResultsSize(CreateMonitoredItemsResponseEncodingID, len(request.ItemsToCreate), monitoredItemResultBytes)
+		})
 		if createErr != nil {
-			return nil, request.Header.RequestHandle, createErr, nil
+			return reply, createErr, nil
 		}
 		encoder.WriteCreateMonitoredItemsResponse(response)
 
 	case DeleteMonitoredItemsRequestEncodingID:
 		request, requestErr := decoder.ReadDeleteMonitoredItemsRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		session, sessionErr := l.activatedSession(request.Header, channelID, now)
+		session, sessionErr := requireSession(request.Header)
 		if sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+			return reply, sessionErr, nil
 		}
 		if l.subs == nil {
-			return nil, request.Header.RequestHandle, errNoDataSource, nil
+			return reply, errNoDataSource, nil
 		}
-		response, deleteErr := l.subs.DeleteMonitoredItems(context.Background(), session, request, now)
+		response, deleteErr := l.subs.deleteMonitoredItems(context.Background(), session, request, now, func() error {
+			return encoder.checkFixedResultsSize(DeleteMonitoredItemsResponseEncodingID, len(request.MonitoredItemIDs), 4)
+		})
 		if deleteErr != nil {
-			return nil, request.Header.RequestHandle, deleteErr, nil
+			return reply, deleteErr, nil
 		}
 		encoder.WriteDeleteMonitoredItemsResponse(response)
 
 	case DeleteSubscriptionsRequestEncodingID:
 		request, requestErr := decoder.ReadDeleteSubscriptionsRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		session, sessionErr := l.activatedSession(request.Header, channelID, now)
+		session, sessionErr := requireSession(request.Header)
 		if sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+			return reply, sessionErr, nil
 		}
 		if l.subs == nil {
-			return nil, request.Header.RequestHandle, errNoDataSource, nil
+			return reply, errNoDataSource, nil
+		}
+		if sizeErr := encoder.checkFixedResultsSize(DeleteSubscriptionsResponseEncodingID, len(request.SubscriptionIDs), 4); sizeErr != nil {
+			return reply, sizeErr, nil
 		}
 		response, deleteErr := l.subs.DeleteSubscriptions(context.Background(), session, request, now)
 		if deleteErr != nil {
-			return nil, request.Header.RequestHandle, deleteErr, nil
+			return reply, deleteErr, nil
 		}
 		encoder.WriteDeleteSubscriptionsResponse(response)
 
 	case RepublishRequestEncodingID:
 		request, requestErr := decoder.ReadRepublishRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		session, sessionErr := l.activatedSession(request.Header, channelID, now)
+		session, sessionErr := requireSession(request.Header)
 		if sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+			return reply, sessionErr, nil
 		}
 		if l.subs == nil {
-			return nil, request.Header.RequestHandle, errNoDataSource, nil
+			return reply, errNoDataSource, nil
 		}
 		response, republishErr := l.subs.Republish(session, request, now)
 		if republishErr != nil {
-			return nil, request.Header.RequestHandle, republishErr, nil
+			return reply, republishErr, nil
 		}
 		encoder.WriteRepublishResponse(response)
 
 	case SetPublishingModeRequestEncodingID:
 		request, requestErr := decoder.ReadSetPublishingModeRequest()
 		if requestErr != nil {
-			return nil, 0, nil, requestErr
+			return reply, nil, requestErr
 		}
-		session, sessionErr := l.activatedSession(request.Header, channelID, now)
+		session, sessionErr := requireSession(request.Header)
 		if sessionErr != nil {
-			return nil, request.Header.RequestHandle, sessionErr, nil
+			return reply, sessionErr, nil
 		}
 		if l.subs == nil {
-			return nil, request.Header.RequestHandle, errNoDataSource, nil
+			return reply, errNoDataSource, nil
+		}
+		if sizeErr := encoder.checkFixedResultsSize(SetPublishingModeResponseEncodingID, len(request.SubscriptionIDs), 4); sizeErr != nil {
+			return reply, sizeErr, nil
 		}
 		response, modeErr := l.subs.SetPublishingMode(session, request, now)
 		if modeErr != nil {
-			return nil, request.Header.RequestHandle, modeErr, nil
+			return reply, modeErr, nil
 		}
 		encoder.WriteSetPublishingModeResponse(response)
 
@@ -1153,8 +1183,41 @@ func (l *Listener) dispatchService(channelID uint32, identifier uint32, decoder 
 		// fault echoes zero rather than a guessed value.
 		encoder.WriteServiceFault(NewServiceFault(0, StatusBadServiceUnsupported, now))
 	}
-	body, err := encoder.Bytes()
-	return body, 0, nil, err
+	reply.body, err = encoder.Bytes()
+	if err == nil {
+		return reply, nil, nil
+	}
+	if !reply.createdSession.IsNull() {
+		_ = l.sessions.Close(reply.createdSession, channelID, now)
+	}
+	if isResponseTooLarge(err) {
+		return reply, err, nil
+	}
+	return reply, nil, err
+}
+
+func isResponseTooLarge(err error) bool {
+	var codecErr *CodecError
+	return errors.As(err, &codecErr) && codecErr.Status == StatusBadResponseTooLarge
+}
+
+// checkFixedResultsSize lets a mutating service reject a request before acting
+// if its complete result array cannot be sent within the session limit. The
+// response has one fixed-size result per operation and no diagnostics.
+func (e *Encoder) checkFixedResultsSize(encodingID uint32, count int, resultBytes uint64) error {
+	if e.maxResponseMessageSize == 0 {
+		return nil
+	}
+	envelope := Encoder{limits: e.limits}
+	envelope.WriteServiceTypeID(encodingID)
+	envelope.WriteResponseHeader(ResponseHeader{AdditionalHeader: NullExtensionObject()})
+	envelope.WriteArrayLength(count)
+	envelope.WriteArrayLength(0)
+	header, err := envelope.Bytes()
+	if err != nil {
+		return err
+	}
+	return e.checkResponseSize(uint64(len(header)) + uint64(count)*resultBytes)
 }
 
 // writeSecureMessage frames a single-chunk response. Multi-chunk responses are
@@ -1390,7 +1453,7 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 			}
 		}()
 
-		response, publishErr := l.subs.Publish(ctx, session, request, now)
+		response, publishErr := l.subs.Publish(ctx, session.Key(), request, now)
 		if publishErr != nil {
 			select {
 			case <-terminated:
@@ -1410,9 +1473,13 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		if encodeErr != nil {
 			return
 		}
+		encoder.maxResponseMessageSize = session.MaxResponseMessageSize
 		encoder.WritePublishResponse(response)
 		body, bodyErr := encoder.Bytes()
 		if bodyErr != nil {
+			if isResponseTooLarge(bodyErr) {
+				_ = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, bodyErr)
+			}
 			return
 		}
 		_ = l.writeSecureMessage(conn, state, MessageTypeSecure, parts.Token,

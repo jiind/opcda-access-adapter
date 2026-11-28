@@ -513,7 +513,7 @@ func FuzzDispatchService(f *testing.F) {
 			}
 			return
 		}
-		_, _, serviceErr, fatal := listener.dispatchService(1, identifier, decoder)
+		_, serviceErr, fatal := listener.dispatchService(1, identifier, decoder)
 		// A decoding failure closes the connection and must always carry a UA
 		// status, so a peer is never answered with an untyped error.
 		if fatal != nil {

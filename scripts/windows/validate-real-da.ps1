@@ -1025,7 +1025,7 @@ function Test-GuidedSetupWindowsServiceForFrontend {
             '--opcua-transport-profile-uri', 'http://opcfoundation.org/UA-Profile/Transport/uatcp-uasc-uabinary'
         )
         $probe = $script:OPCUAProbeExecutable
-        $probeOptions = @('-address', $listenAddress, '-endpoint-url', $endpoint, '-security-policy-uri', $policy, '-array-fixture', '-verify-hello-resource')
+        $probeOptions = @('-address', $listenAddress, '-endpoint-url', $endpoint, '-security-policy-uri', $policy, '-array-fixture', '-verify-hello-resource', '-verify-session-response-limit')
     }
     Assert-True ($null -ne $probe) "$Frontend probe path is required for service validation"
     $answers = "$(Get-FixtureSetupChoice)`r`n$choice`r`n2`r`ny`r`n"

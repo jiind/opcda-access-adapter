@@ -135,6 +135,27 @@ Zero means the side that sent it imposes no bound, which both tables state. A
 client that names no response limit gets whole responses, so zero has to keep
 meaning "no limit" rather than "nothing may be sent".
 
+### Session response body size
+
+`CreateSession.MaxResponseMessageSize` applies to the encoded service body,
+including its type identifier. Zero leaves the session limit unset. A response
+whose body fits exactly is sent. The limit follows the session when it is
+reactivated on a new SecureChannel.
+[OPC 10000-4 §5.3](https://reference.opcfoundation.org/specs/OPC-10000-4/5.3),
+[CreateSession](https://reference.opcfoundation.org/specs/OPC-10000-4/5.7.2)
+
+An oversized session response returns a `Bad_ResponseTooLarge` ServiceFault
+with the original request handle. The client can continue on the same channel
+and retry a smaller Read or BrowseNext. A refused CreateSession releases its
+session slot, and an oversized Browse or BrowseNext preserves existing
+continuation points. Write and fixed-size monitored item and subscription
+operations check whether their result bodies fit before changing state.
+An oversized Publish faults and Republish is subject to the same session limit.
+[Publish](https://reference.opcfoundation.org/specs/OPC-10000-4/5.14.5.1)
+
+The separate UA-TCP Hello limit continues to apply to transport framing.
+[OPC 10000-6 §7.1.2.3](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.2.3)
+
 ### Negotiation
 
 `NegotiateAcknowledge` implements Table 75: the server's receive buffer may not

@@ -14,6 +14,7 @@
 | Source-built DA fixture | [Fixture results](#recorded-result-opc-foundation-da-205a-fixture) |
 | Windows Service failed start and same-config retry | [Service rollback result](#windows-service-startup-rollback-and-retry) |
 | HTTP and gRPC Windows Service automatic port selection | [Assigned port result](#windows-service-automatic-port-assignment) |
+| OPC UA advertised endpoint validation | [Endpoint URL result](#opc-ua-advertised-endpoint-url-validation) |
 | Two OPC UA MonitoredItems for the same DA ItemID | [Shared ItemID result](#opc-ua-subscription-result) |
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
@@ -33,8 +34,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #271 head `84307f00c1cc389da08bdde30fde7ef8ad4e4fc4`, checked out as PR merge `c914ffd39fb8f3778428a2cb692d2f9c6d8efac2`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontends, DA outages and explicit resubscription, array shapes, optional DA interface cases, service rollback, and HTTP and gRPC automatic port assignment. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46181173855/job/141090821949), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46181173855/job/141090821667) |
-| PR #271 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46181173802) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #272 head `b6f7dbdf37f526f71302e80df8a828217d858699`, checked out as PR merge `2a0749de1fccf870ac455b5ba8b4ad14331e7e73`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontends, DA outages and explicit resubscription, array shapes, optional DA interface cases, service rollback, automatic port assignment, and advertised OPC UA endpoint checks. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46182208159/job/141094069634), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46182208159/job/141094069870) |
+| PR #272 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46182208211) |
 
 ### Graybox on the Windows laptop
 
@@ -149,6 +150,7 @@ laptop revision is also available.
 | HTTP and DA runtime | Root and nested Browse, ordered partial Device Read, default-disabled Write, strict typed Write, and source Write denial passed. The one-slot regression included both Read and same-value Write. The stability probe completed 5,000 sequential Reads and 3,200 mixed requests with overload recovery. |
 | gRPC | Unary operations and typed notifications passed. On one client connection, the old stream ended explicitly during a DA outage, the refused Write was absent after recovery, explicit resubscription delivered, and cancellation returned the group count to zero. |
 | OPC UA | Session and address-space operations, array Write refusal, changed and restored array notifications, and analog percent deadband passed. The Publish limit of one notification preserved pending delivery. DA outage handling discarded pending values and required explicit creation of monitored items before delivery resumed. |
+| OPC UA advertised endpoint | Setup, `run --config`, and Windows Service installation refused four invalid advertised URLs. A valid URL preserved the hostname and escaped resource path in both discovery fields. [Detailed result](#opc-ua-advertised-endpoint-url-validation) |
 | MCP stdio | All nine tools ran with explicit source selection. Both Write modes passed. The same session discarded the group invalidated by a DA outage, refused Write without replay, and delivered after explicit resubscription. |
 | Array shapes | HTTP, gRPC, and MCP completed Read, Write, and restoration for `VT_I4` and `VT_BSTR` vectors and preserved two-dimensional `VT_I4` arrays with signed lower bounds. OPC UA delivered zero-based arrays and reported `Bad_NotSupported` for nonzero lower bounds. [Detailed result](#recorded-result-safearray-round-trips) |
 | Optional DA interfaces | Known ItemID Read and typed Write passed with and without Browse and property interfaces, and with the callback connection point absent. The frontends reported the corresponding capability errors. [Detailed result](#recorded-result-optional-da-interfaces) |
@@ -653,6 +655,36 @@ exactly what it was configured with. **No third-party OPC UA client was involved
 uses this project's own codec, so this is evidence that the server is internally
 consistent and reaches the DA source, not that a real UA client interoperates
 with it. No conformance or interoperability claim is made.
+
+### OPC UA advertised endpoint URL validation
+
+On 2026-11-29 KST, PR #272 head
+`b6f7dbdf37f526f71302e80df8a828217d858699` passed on Windows Server 2025
+with the OPC Foundation DA 2.05a fixture on 386 and amd64.
+[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46182208159/job/141094069634),
+[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46182208159/job/141094069870)
+
+Each architecture ran the following cases through guided setup, foreground
+`run --config`, and `service install`.
+
+| Advertised URL | Observed diagnostic |
+|---|---|
+| `opc.tcp://127.0.0.1:0/source` | The advertised port must be between 1 and 65535. |
+| `opc.tcp:///source` | The endpoint URL requires a host. |
+| `https://127.0.0.1:4840/source` | The endpoint must use `opc.tcp`. |
+| `opc.tcp://0.0.0.0:4840/source` | The endpoint URL requires a concrete host address. |
+
+All 24 attempts failed with the expected diagnostic. Guided setup exited
+with code `2` and produced no configuration file. Foreground and service
+installation exited with code `1` for the saved invalid files. No attempted
+service or Event Log source remained.
+
+The successful OPC UA service bound to the IPv4 loopback address and
+advertised `localhost` with the resource path `/fixture/source%20line`.
+The file and both fields in the GetEndpoints response preserved the exact
+URL. The probe opened a session and read real DA fixture items.
+Both jobs reported `OPCUA_ADVERTISED_ENDPOINT_REFUSAL_PASS` and
+`OPCUA_SERVICE_ADVERTISED_ENDPOINT_PASS`.
 
 ### OPC UA subscription result
 

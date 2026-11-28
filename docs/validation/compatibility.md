@@ -6,6 +6,7 @@
 |---|---|
 | Current Windows execution | [2026-11-29 results](#current-windows-execution-record) |
 | SAFEARRAY round trips against the fixture | [Array result](#recorded-result-safearray-round-trips) |
+| Two-dimensional SAFEARRAYs with signed lower bounds | [Array shape result](#two-dimensional-arrays-and-signed-lower-bounds) |
 | MCP stdio against the fixture | [MCP result](#recorded-result-mcp-stdio-and-opc-foundation-fixture) |
 | Four frontends on the Windows Graybox installation | [2026-11-28 validation](#graybox-four-frontend-validation-on-2026-11-28) |
 | One installed third-party DA server | [Graybox result](#recorded-result-graybox-gray-simulator) |
@@ -149,6 +150,9 @@ CLSID. The controlled source outage and reconnect results above used the
 fixture. Subscribe is outside the HTTP frontend's scope, and Windows Service
 mode is outside MCP stdio's scope. The OPC UA runs used `SecurityPolicy None`.
 
+The later [array shape run](#two-dimensional-arrays-and-signed-lower-bounds)
+exercised native two-dimensional arrays through the same four frontends.
+
 ## Matrix
 
 The matrix records only executed real local-COM results. Unit doubles,
@@ -178,9 +182,8 @@ check and the remaining suite. [Fixture run](https://github.com/jiind/opcda-acce
 | OPC UA | Browse exposed both item NodeIDs. Read returned Int32 and String arrays with the expected element counts and order. Array Write returned `Bad_TypeMismatch` with Write enabled. |
 
 String coverage included Unicode and an empty element during write round
-trips. The probes recorded operation outcomes and metadata. Real-source
-results for other array types, multiple dimensions, and nonzero lower bounds
-remain open.
+trips. The probes recorded operation outcomes and metadata for the two
+zero-based vectors.
 
 PR #242 head `002c3e45b47c873f31c1017a9d99cc4e82869791` extended the fixture
 probe to read the OPC UA attributes after reading the arrays. On 386 and
@@ -210,6 +213,24 @@ zero-based vector of length 1, and HTTP Read reported that shape and the
 retained element. The test then restored and read the original array. The
 sample device computes its vector length from the first upper bound plus
 one. [Fixture run](https://github.com/jiind/opcda-access-adapter/actions/runs/46142125456), [pinned sample implementation](https://github.com/OPCF-Members/OPC-Classic-CoreComponents/blob/efe0d1d1ea86a8a727bf26a501a261765e836766/Source/Shared/OpcUtilityClasses/COpcVariant.cpp)
+
+### Two-dimensional arrays and signed lower bounds
+
+The 2026-11-29 KST Windows Server 2025 run tested PR #267 head
+`86c61b4ae3c51567207c87eafd3e77f79837beca` on 386 and amd64. The pinned OPC
+Foundation sample created two 2×3 `VT_I4` matrices in native OLE Automation
+storage, with respective lower bounds `[0, 0]` and `[1, -2]`. The
+fixture copies both native variants and compares their complete shape and
+contents when sampling. The initial run passed the gRPC Reads and timed out
+in a gRPC array subscription. The follow-up used the full-array comparison
+and completed both jobs. [Initial run](https://github.com/jiind/opcda-access-adapter/actions/runs/46176359128), [passing run](https://github.com/jiind/opcda-access-adapter/actions/runs/46176751557), [Windows VariantCopy](https://learn.microsoft.com/en-us/windows/win32/api/oleauto/nf-oleauto-variantcopy)
+
+| Frontend | Observed on both architectures |
+|---|---|
+| HTTP | Device Read preserved actual and canonical VARTYPE, both dimension lengths, signed lower bounds, and element order. Typed Write changed the final element and readback verified the change and restoration. The separate vector test still observed the sample device's original bound normalization. |
+| gRPC | Typed Read preserved both matrix shapes. Subscribe delivered initial, changed, and restored samples with exact dimensions and ordered elements. Readback confirmed the typed Write and each stream released its DA group. |
+| MCP | The independent stdio client verified the same shapes through Device Read, typed Write, and initial, changed, and restored subscription samples. It released the groups and exited cleanly. |
+| OPC UA | Browse found both nodes. Attribute Reads returned Int32 and ValueRank `0`. The zero-based Read and Publish carried `ArrayDimensions` `[2, 3]` and ordered elements. The offset Read returned status-only `Bad_NotSupported`. Changing only one lower bound produced the same status in Publish, and restoring the original array resumed value delivery. Array Write returned `Bad_TypeMismatch`. |
 
 ## Recorded result: MCP stdio and OPC Foundation fixture
 

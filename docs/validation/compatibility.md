@@ -13,6 +13,7 @@
 | One installed third-party DA server | [Graybox result](#recorded-result-graybox-gray-simulator) |
 | Source-built DA fixture | [Fixture results](#recorded-result-opc-foundation-da-205a-fixture) |
 | Windows Service failed start and same-config retry | [Service rollback result](#windows-service-startup-rollback-and-retry) |
+| HTTP and gRPC Windows Service automatic port selection | [Assigned port result](#windows-service-automatic-port-assignment) |
 | Two OPC UA MonitoredItems for the same DA ItemID | [Shared ItemID result](#opc-ua-subscription-result) |
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
@@ -32,8 +33,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #270 head `2fd9a19d23fd266c363f2a9cd08bef95788ad67c`, checked out as PR merge `38ab457001061c021090158a28e75513e545d187`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontends, DA outages and explicit resubscription, array shapes, optional DA interface cases, and service diagnostics, rollback, and retry. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132226/job/141087594937), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132226/job/141087594760) |
-| PR #270 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132230) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #271 head `84307f00c1cc389da08bdde30fde7ef8ad4e4fc4`, checked out as PR merge `c914ffd39fb8f3778428a2cb692d2f9c6d8efac2`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontends, DA outages and explicit resubscription, array shapes, optional DA interface cases, service rollback, and HTTP and gRPC automatic port assignment. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46181173855/job/141090821949), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46181173855/job/141090821667) |
+| PR #271 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46181173802) |
 
 ### Graybox on the Windows laptop
 
@@ -152,6 +153,7 @@ laptop revision is also available.
 | Array shapes | HTTP, gRPC, and MCP completed Read, Write, and restoration for `VT_I4` and `VT_BSTR` vectors and preserved two-dimensional `VT_I4` arrays with signed lower bounds. OPC UA delivered zero-based arrays and reported `Bad_NotSupported` for nonzero lower bounds. [Detailed result](#recorded-result-safearray-round-trips) |
 | Optional DA interfaces | Known ItemID Read and typed Write passed with and without Browse and property interfaces, and with the callback connection point absent. The frontends reported the corresponding capability errors. [Detailed result](#recorded-result-optional-da-interfaces) |
 | Setup and service | Registration-only detection, guided setup, and service-mode DA access under LocalService passed. Both setup and direct installation showed the native bind error for HTTP, gRPC, and OPC UA. Failed startup cleanup, same-config retry, duplicate refusal, and uninstall passed. [Detailed result](#windows-service-startup-rollback-and-retry) |
+| Automatic port assignment | HTTP and gRPC guided setup and direct reinstall reported the current TCP port. A real DA Read succeeded through every printed address. [Detailed result](#windows-service-automatic-port-assignment) |
 
 ### Result limits and outstanding coverage
 
@@ -1251,6 +1253,30 @@ recorded both bind errors in the log, removed the attempted registrations,
 and passed a retry with the original configuration after the port was freed.
 [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132226/job/141087594937),
 [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46180132226/job/141087594760)
+
+### Windows Service automatic port assignment
+
+On 2026-11-29 KST, PR #271 head
+`84307f00c1cc389da08bdde30fde7ef8ad4e4fc4` exercised HTTP and gRPC
+with a configured listener of `127.0.0.1:0`. Each guided installation was
+removed and installed again with the same service name and saved file. Both
+commands printed the active address for each execution.
+[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46181173855/job/141090821949),
+[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46181173855/job/141090821667)
+
+| Adapter architecture | Frontend | Port printed by guided setup | Port printed by direct reinstall |
+|---|---|---:|---:|
+| 386 | HTTP | 51504 | 51507 |
+| 386 | gRPC | 51511 | 51514 |
+| amd64 | HTTP | 63615 | 63617 |
+| amd64 | gRPC | 63624 | 63626 |
+
+All eight addresses matched the listening socket owned by the running service
+and the corresponding new listener-started event. Each address supported a
+Device Read from the selected OPC Foundation DA fixture. The configuration
+retained `127.0.0.1:0` and its hash matched across installs. Uninstall removed
+the temporary service and its Event Log source each time. Both architectures
+emitted `SERVICE_ASSIGNED_PORT_PASS` for HTTP and gRPC.
 
 ## Real-DA validation procedure
 

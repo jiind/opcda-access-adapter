@@ -88,6 +88,11 @@ architectures, guided setup and direct installation printed Winsock code
 `10048` with the failed listener and event source for each frontend.
 [Service rollback result](validation/compatibility.md#windows-service-startup-rollback-and-retry)
 
+HTTP and gRPC service setup and direct reinstall passed automatic port
+assignment checks on 386 and amd64. Each printed address matched the active
+listener and its startup event and served a real DA Read.
+[Assigned port result](validation/compatibility.md#windows-service-automatic-port-assignment)
+
 The Windows laptop reran the previously blocked builds and verified all four
 Graybox foreground frontends. Temporary services passed start, stop and
 restart. Graybox HTTP service activation under LocalService returned access

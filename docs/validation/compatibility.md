@@ -30,15 +30,15 @@ Each entry identifies the revision, environment, and scope of its execution.
 
 ## Current Windows execution record
 
-Updated 2026-11-29 KST. These are the latest completed runs for each
+Updated 2026-11-29 KST. The table records tested revisions for each
 environment. The sections below retain the earlier laptop results and their
 artifact hashes.
 
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #278 head `e0969792137a1744223165f19de5d5afd5fa4159`, checked out as PR merge `ed57f99b1d051b1ead85428f7e6ebaa50f7f6521`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed non-destructive HTTP, gRPC, OPC UA, and MCP checks, including DA recovery, explicit resubscription, array shapes, optional DA interfaces, service rollback, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203447846/job/141160628914), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203447846/job/141160629289) |
-| PR #278 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed. The Go tests covered a Publish request deadline and the ordinary read timeout after the last held Publish. The independent UA client suite passed. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46203447849) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #277 head `3da2ddb22de5ece3fef31c2c1c5538cb39373124`, checked out as PR merge `9fac07d38e8c867d2a92b53f1535e0e2f080ce95`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed non-destructive HTTP, gRPC, OPC UA, and MCP checks, including DA recovery, UA session reactivation with a live source, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828768/job/141161810894), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828768/job/141161810719) |
+| PR #277 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed. The Go tests covered a Publish request deadline and the ordinary read timeout after the last held Publish. The independent UA client suite passed. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828732) |
 
 ### Graybox on the Windows laptop
 
@@ -736,11 +736,11 @@ older point is still eligible for replacement.
 ### OPC UA transport reactivation with a live DA source
 
 On 2026-11-29 KST, PR #277 head
-`b6f4beb50b4b94bef3771e57b4fbe3566ca914a4` ran as PR merge
-`d855902218c5abcceb70c81c24ff8c1ea5338597` on Windows Server 2025. The
+`3da2ddb22de5ece3fef31c2c1c5538cb39373124` ran as PR merge
+`9fac07d38e8c867d2a92b53f1535e0e2f080ce95` on Windows Server 2025. The
 OPC Foundation DA 2.05a fixture was pinned at `efe0d1d1`.
-[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203388329/job/141160443420),
-[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203388329/job/141160443162)
+[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828768/job/141161810894),
+[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828768/job/141161810719)
 
 | Check | Result on both architectures |
 |---|---|
@@ -750,9 +750,16 @@ OPC Foundation DA 2.05a fixture was pinned at `efe0d1d1`.
 | Cleanup | DeleteSubscriptions succeeded on the fresh channel. The probe logged status and identifiers only. |
 
 Both jobs emitted `OPCUA_REAL_DA_TRANSPORT_REACTIVATION_PASS`. The
-probe exercised explicit client reactivation. Automatic reactivation by
-third-party clients remains unverified for this scenario.
+probe exercised explicit client reactivation.
 [OPC UA Part 4, 6.7](https://reference.opcfoundation.org/specs/OPC-10000-4/6.7)
+
+A separate local check used asyncua 2.0.1, Python 3.15.2, and the scripted DA
+source on macOS arm64 at adapter revision
+`de800fd93af40a5c4a4a821706c0d087ac76fb93`. All four runs automatically
+reactivated the same session and recreated the subscription. A Read and a
+new change notification succeeded after each reconnect. Third-party automatic
+reactivation against a real DA source remains unverified.
+[asyncua release](https://github.com/FreeOpcUa/opcua-asyncio/releases/tag/v2.0.1)
 
 ### OPC UA subscription result
 

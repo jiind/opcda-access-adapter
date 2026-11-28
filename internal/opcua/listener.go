@@ -1458,7 +1458,8 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		// A body that cannot be decoded means the stream cannot be trusted.
 		return err
 	}
-	now := time.Now().UTC()
+	receivedAt := time.Now()
+	now := receivedAt.UTC()
 	if serviceErr := l.publishPrecondition(); serviceErr != nil {
 		return l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, serviceErr)
 	}
@@ -1509,15 +1510,19 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		// The wait ends with the connection or with the session, so neither a
 		// client that disappears nor a session that is terminated leaves a
 		// goroutine holding a request nobody will read.
-		ctx, cancel := context.WithCancel(context.Background())
+		var ctx context.Context
+		var cancel context.CancelFunc
+		if hint := request.Header.TimeoutHint; hint > 0 {
+			ctx, cancel = context.WithDeadline(context.Background(), receivedAt.Add(time.Duration(hint)*time.Millisecond))
+		} else {
+			ctx, cancel = context.WithCancel(context.Background())
+		}
 		defer cancel()
-		terminated := make(chan struct{})
 		go func() {
 			select {
 			case <-state.done:
 				cancel()
 			case <-sessionEnded:
-				close(terminated)
 				cancel()
 			case <-ctx.Done():
 			}
@@ -1526,15 +1531,14 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		response, publishErr := l.subs.Publish(ctx, session.Key(), request, now)
 		if publishErr != nil {
 			select {
-			case <-terminated:
-				terminalCause = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle,
-					uacpError(StatusBadSessionClosed, "the session was terminated"))
+			case <-state.done:
 				return
+			case <-sessionEnded:
+				publishErr = uacpError(StatusBadSessionClosed, "the session was terminated")
 			default:
-			}
-			if ctx.Err() != nil {
-				// The connection is gone; there is nobody to tell.
-				return
+				if errors.Is(publishErr, context.DeadlineExceeded) {
+					publishErr = uacpError(StatusBadTimeout, "the Publish request expired")
+				}
 			}
 			terminalCause = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, publishErr)
 			return

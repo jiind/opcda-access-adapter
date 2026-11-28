@@ -1584,7 +1584,7 @@ func TestOpenSecureChannelRefusesAPolicyItDoesNotServe(t *testing.T) {
 // the read loop would stall everything else for the length of the wait, which
 // is the whole publishing interval at best and the keep-alive interval at
 // worst.
-func TestAHeldPublishDoesNotBlockTheConnection(t *testing.T) {
+func TestAHeldPublishLeavesTheConnectionUsable(t *testing.T) {
 	runtime := &subscribingRuntime{}
 	listener, err := NewListenerWithRuntime(testListenerConfig(), runtime, 1000, 2000)
 	if err != nil {
@@ -1685,6 +1685,25 @@ func TestAHeldPublishDoesNotBlockTheConnection(t *testing.T) {
 		})
 	})); err != nil {
 		t.Fatal(err)
+	}
+
+	const timeoutHint = 50
+	expiringHeader := requestHeaderFor(created.AuthenticationToken, 9)
+	expiringHeader.TimeoutHint = timeoutHint
+	started := time.Now()
+	identifier, decoder, err = client.callService(opened.SecurityToken, 9, encode(func(e *Encoder) {
+		e.WritePublishRequest(PublishRequest{Header: expiringHeader})
+	}))
+	if err != nil || identifier != ServiceFaultEncodingID {
+		t.Fatalf("expiring Publish returned service %d with error %v, want ServiceFault", identifier, err)
+	}
+	fault, err := decoder.ReadResponseHeader()
+	if err != nil || fault.ServiceResult != StatusBadTimeout || fault.RequestHandle != expiringHeader.RequestHandle {
+		t.Fatalf("expiring Publish returned status %s, handle %d, error %v",
+			fault.ServiceResult.Hex(), fault.RequestHandle, err)
+	}
+	if elapsed := time.Since(started); elapsed < timeoutHint*time.Millisecond {
+		t.Fatalf("Publish expired early after %s", elapsed)
 	}
 
 	// This Publish has nothing to report, so it is held. The Read that follows

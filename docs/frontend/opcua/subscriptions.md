@@ -297,6 +297,11 @@ when its connection ends. The read deadline is extended while a connection has
 Publish requests outstanding: such a connection is idle because **the server owes
 it a response**, not because the client has gone away.
 
+A Publish request with a nonzero `timeoutHint` expires after that many
+milliseconds from receipt. It returns a `Bad_Timeout` ServiceFault using the
+request's handle. Pending notifications stay available for another Publish on
+the session. [OPC UA Part 4, 7.32](https://reference.opcfoundation.org/specs/OPC-10000-4/7.32)
+
 Table 89's guidance that a server should limit active Publish requests, while
 accepting more than the number of subscriptions created, is implemented as a
 per-connection bound answered with `Bad_TooManyPublishRequests`.

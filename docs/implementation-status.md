@@ -62,6 +62,12 @@ cancels pending Publish work, and releases the channel slots. A live session
 can be reactivated on a fresh channel and retain its existing subscriptions.
 [Transport termination](frontend/opcua/protocol.md#transport-termination)
 
+Held OPC UA Publish requests honor the client's nonzero `timeoutHint`. A
+request that expires returns `Bad_Timeout` without consuming a notification.
+Regression tests check the matching request handle, continued Reads on the
+channel, and notification delivery on a subsequent Publish.
+[Publish behavior](frontend/opcua/subscriptions.md#publish)
+
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower
 bounds for arrays. Array Write accepts the Read value object with a matching
 declared VARTYPE. Array dimensions must fit signed 32-bit indices. A

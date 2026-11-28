@@ -1623,6 +1623,33 @@ func TestPublishStopsWaitingWhenTheConnectionEnds(t *testing.T) {
 	}
 }
 
+func TestExpiredPublishLeavesReadyDataForTheNextRequest(t *testing.T) {
+	runtime := &subscribingRuntime{}
+	service, _ := testSubscriptionService(t, runtime)
+	id := createSubscription(t, service)
+	monitorItem(t, service, id, ItemNodeID("Test/Int32"), 7)
+	runtime.latest().push(daNotification("Test/Int32", 4242, QualityGood))
+
+	request := PublishRequest{Header: RequestHeader{AdditionalHeader: NullExtensionObject()}}
+	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	if _, err := service.Publish(expired, testSession, request, channelEpoch); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expired Publish returned %v, want DeadlineExceeded", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	response, err := service.Publish(ctx, testSession, request, channelEpoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := response.NotificationMessage
+	if response.SubscriptionID != id || message.SequenceNumber != 1 ||
+		len(message.Notifications) != 1 || message.Notifications[0].ClientHandle != 7 {
+		t.Fatalf("next Publish did not receive the retained notification")
+	}
+}
+
 // With nothing to report the subscription still has to speak eventually, so the
 // keep-alive comes after maxKeepAliveCount publishing cycles rather than never.
 func TestPublishSendsAKeepAliveAfterTheKeepAliveCount(t *testing.T) {

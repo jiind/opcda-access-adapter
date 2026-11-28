@@ -468,6 +468,82 @@ func TestTerminalTransportErrorFinishesChannelAndPreservesSession(t *testing.T) 
 	}
 }
 
+func TestClosingASessionAnswersAHeldPublish(t *testing.T) {
+	listener, address := startTestListenerWithRuntime(t, testListenerConfig(), &subscribingRuntime{})
+	client := dialTestClient(t, address)
+	client.hello()
+	opened, err := client.openChannel(0, TokenRequestIssue, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := opened.SecurityToken
+	created, err := client.createSession(token, 2, testClientNonce())
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := created.AuthenticationToken
+	if _, err := client.activateSession(token, 3, auth, NullExtensionObject()); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	session := string(auth.Opaque)
+	if _, err := listener.subs.CreateSubscription(session, CreateSubscriptionRequest{
+		RequestedPublishingInterval: 250,
+		RequestedMaxKeepAliveCount:  100,
+		PublishingEnabled:           true,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Complete the initial keep-alive so the next Publish waits for data.
+	if _, ready, err := listener.subs.tryPublish(t.Context(), session, PublishRequest{}, nil, now); err != nil || !ready {
+		t.Fatalf("initial Publish readiness = %t, error %v", ready, err)
+	}
+	send := func(handle uint32, write func(*Encoder)) {
+		t.Helper()
+		encoder, err := NewEncoder(client.limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(encoder)
+		body, err := encoder.Bytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.sendService(token, handle, body)
+	}
+	send(4, func(e *Encoder) {
+		e.WritePublishRequest(PublishRequest{Header: requestHeaderFor(auth, 4)})
+	})
+	send(5, func(e *Encoder) {
+		e.WriteCloseSessionRequest(CloseSessionRequest{
+			Header:              requestHeaderFor(auth, 5),
+			DeleteSubscriptions: true,
+		})
+	})
+
+	want := map[uint32]struct {
+		service uint32
+		status  StatusCode
+	}{
+		4: {ServiceFaultEncodingID, StatusBadSessionClosed},
+		5: {CloseSessionResponseEncodingID, StatusGood},
+	}
+	for range 2 {
+		identifier, decoder, err := client.readServiceResponse()
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, err := decoder.ReadResponseHeader()
+		expected, ok := want[header.RequestHandle]
+		if err != nil || !ok || identifier != expected.service || header.ServiceResult != expected.status {
+			t.Fatalf("service %d for handle %d returned %s, error %v",
+				identifier, header.RequestHandle, header.ServiceResult.Hex(), err)
+		}
+		delete(want, header.RequestHandle)
+	}
+}
+
 // A client that lost its connection reconnects by opening a new SecureChannel
 // and activating the same session on it. This drives that end to end, because
 // the registry-level test cannot show that the listener passes the new

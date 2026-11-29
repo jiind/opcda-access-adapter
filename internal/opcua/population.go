@@ -346,7 +346,10 @@ func (p *Populator) discoverItemProperties(ctx context.Context, itemID opcda.DAI
 	}
 	facts := itemPropertyFacts{euType: opcda.EUTypeNoEnum}
 	if len(wanted) > 0 {
-		facts = p.readItemFacts(ctx, itemID, wanted)
+		facts, err = p.readItemFacts(ctx, itemID, wanted)
+		if err != nil {
+			return err
+		}
 	}
 	if err := p.checkGeneration(discoveryCtx, key); err != nil {
 		return err
@@ -378,19 +381,21 @@ func offersProperty(available []opcda.AvailableProperty, id opcda.PropertyID) bo
 // rather than as presences: the EU Type that chooses a VariableType, and the
 // Scan Rate that becomes MinimumSamplingInterval.
 //
-// A source that offers a property but will not answer it is not a failure. The
-// item falls to the type it would have had without it, and carries no sampling
-// interval rather than a made-up one.
-func (p *Populator) readItemFacts(ctx context.Context, itemID opcda.DAItemID, wanted []opcda.PropertyID) itemPropertyFacts {
+// A per-property failure leaves that fact unset. A failed DA request leaves
+// the discovery available for retry.
+func (p *Populator) readItemFacts(ctx context.Context, itemID opcda.DAItemID, wanted []opcda.PropertyID) (itemPropertyFacts, error) {
 	readCtx, cancel := context.WithTimeout(ctx, p.limits.RequestTimeout)
 	defer cancel()
 	values, err := p.runtime.ItemProperties(readCtx, opcda.ItemPropertiesRequest{
 		ItemID: string(itemID), Properties: wanted,
 	})
-	facts := itemPropertyFacts{euType: opcda.EUTypeNoEnum}
-	if err != nil || len(values) != len(wanted) {
-		return facts
+	if err != nil {
+		return itemPropertyFacts{}, err
 	}
+	if len(values) != len(wanted) {
+		return itemPropertyFacts{}, uacpError(StatusBadInternalError, "DA property lookup returned %d results for %d properties", len(values), len(wanted))
+	}
+	facts := itemPropertyFacts{euType: opcda.EUTypeNoEnum}
 	for index, value := range values {
 		if !value.OK || !value.ValuePresent {
 			continue
@@ -409,7 +414,7 @@ func (p *Populator) readItemFacts(ctx context.Context, itemID opcda.DAItemID, wa
 			facts.scanRate, facts.scanRateKnown = scanRateMilliseconds(value.Value)
 		}
 	}
-	return facts
+	return facts, nil
 }
 
 // scanRateMilliseconds accepts the numeric types a source may state a scan rate

@@ -256,6 +256,11 @@ the same NodeID receives a fresh Browse independently of any earlier request.
 Known DA variables remain addressable by ItemID.
 [Branch removal result](validation/compatibility.md#opc-ua-removed-and-reintroduced-browse-branches)
 
+OPC UA Browse reports DA failures when fetching EU Type or Scan Rate
+and retries discovery on the next request. An individual property HRESULT
+still allows the other facts from a successful call to be applied.
+[Property lookup result](validation/compatibility.md#opc-ua-retry-after-property-value-lookup-failure)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

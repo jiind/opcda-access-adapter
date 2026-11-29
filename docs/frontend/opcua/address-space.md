@@ -577,6 +577,11 @@ Clients waiting for the same branch or property discovery receive the source
 failure from that call. An individual request can cancel its wait while the
 shared discovery continues. A later request can retry a failed discovery.
 
+An operation-level error from the value lookup for EU Type or Scan Rate
+also fails that node's Browse result and leaves discovery eligible for
+retry. A failed individual property in a successful lookup leaves just
+that fact unavailable.
+
 A population failure is reported for **that node alone**; other nodes in the
 same Browse request are unaffected, and a standard node needs no population at
 all.

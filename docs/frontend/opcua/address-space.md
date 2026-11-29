@@ -128,6 +128,13 @@ are:
   such as `ns=2` as persistent identity;
 - names are never tidied — no case changes, no replacing `.` or spaces with `_`.
 
+A DA item normally uses `item:<ItemID>`. When that string contains a control
+character or exceeds the UA length limit, the published NodeID uses `item-id:`
+with an escaped ItemID or a stable digest. Direct requests can still use
+`item:<ItemID>`, including for a source that does not implement Browse. Both
+identifiers refer to the same variable once it is known. DA operations use the
+exact ItemID and the access rights of the current DA connection.
+
 Short unnamed branches with a single printable path segment use
 `branch:<name>`. Other branches use `branch-path:` with individually escaped
 path segments and the source's `GetItemID` result when supplied. When the
@@ -236,9 +243,9 @@ from the AttributeIds table and OPC 10000-3.
 
 The source folder uses the configured name for its BrowseName and DisplayName
 in the adapter namespace. Ordinary names also provide the folder's string
-NodeID. Names beginning with `branch:`, `branch-path:`, `item:`,
-`property:`, or `daproperty:` use numeric NodeID `1` in the adapter namespace,
-leaving the generated string identifiers available for the DA nodes.
+NodeID. Names outside the string identifier limits or beginning with `branch:`,
+`branch-path:`, `item:`, `item-id:`, `property:`, or `daproperty:` use numeric
+NodeID `1` in the adapter namespace.
 
 ### The standard Server object
 
@@ -287,10 +294,9 @@ Design §35.2 governs this, and the mapping implements it literally:
   conversion, or delimiter rewriting. Tests pin awkward identifiers — embedded
   spaces, mixed case, a trailing space, an embedded tab — through the round
   trip.
-- **A branch has no ItemID.** The design forbids reconstructing one from a
-  browse path, so a branch's identity is the navigation path itself, marked so
-  it can never collide with an item's identifier. A branch never resolves to an
-  ItemID.
+- **A branch retains its exact DA ItemID when the source supplies one.**
+  Browse navigates the reported path segments. A branch without an ItemID
+  uses those segments for its identity.
 - **BrowseName and DisplayName are what DA Browse returned**, unmodified.
 - The namespace **URI** is the durable name; the index is not treated as
   identity. OPC 10000-5 8.3.2 reserves the first two entries of the namespace

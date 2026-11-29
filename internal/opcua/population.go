@@ -236,7 +236,7 @@ func (p *Populator) BrowsedBranchCount() int {
 // no properties to offer, the item simply has none, and browsing it succeeds
 // with the references it does have.
 func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAItemID, now time.Time) error {
-	id := ItemNodeID(itemID)
+	id := publishedItemNodeID(itemID)
 
 	for {
 		key := p.populationKeyFor(ctx, id)

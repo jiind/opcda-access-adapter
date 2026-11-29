@@ -277,8 +277,8 @@ a disconnected session. A confirmed absence of `IOPCItemProperties` returns
 [Property availability checks](validation/compatibility.md#da-property-calls-during-disconnect)
 
 The OPC UA source folder uses a numeric NodeID when its configured name
-starts with a DA node identifier prefix. Its configured BrowseName and
-the source's item, branch, and property NodeIDs remain independently usable.
+starts with a DA node identifier prefix or falls outside the UA string
+identifier bounds. The folder keeps its configured BrowseName.
 [Source folder result](validation/compatibility.md#opc-ua-source-folder-identity)
 
 OPC UA branch identifiers encode the exact path segments and source ItemID
@@ -291,6 +291,11 @@ OPC UA mapped and vendor property NodeIDs stay within the string identifier
 bounds and keep the exact DA owner and property binding. Earlier property
 identifiers still support direct Read.
 [Property identifier result](validation/compatibility.md#opc-ua-property-identifier-encoding)
+
+OPC UA publishes bounded NodeIDs for DA items with long ItemIDs or control
+characters. Direct Read and Browse resolve the same variable. Source calls
+use the exact ItemID and obtain access rights from the active connection.
+[Item identifier result](validation/compatibility.md#opc-ua-item-identifier-encoding)
 
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64

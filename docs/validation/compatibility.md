@@ -1402,6 +1402,22 @@ the first group release and still had a live subscription. The watchdog
 case reported `disconnected` after cleanup and scheduled reconnect.
 [Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46241483054)
 
+The corrected revision passed the regression and the full OPC Foundation DA
+2.05a suite on both architectures. [Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46241705255) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46241705321)
+
+### DA subscription invalidation on runtime termination
+
+The Windows tests hold two live subscription handles when the watchdog marks
+the runtime degraded or shutdown begins. Both handles must report
+`SUBSCRIPTION_INVALIDATED` and discard their pending sets. They report COM
+release complete only after the DA owner performs cleanup. The handoff tests
+check degradation before a group is published and while the DA thread
+is waiting for the caller to accept the group.
+
+Before the correction, both architectures left both groups live in
+`degraded` and `stopping` states until DA cleanup ran.
+[Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46269282336)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

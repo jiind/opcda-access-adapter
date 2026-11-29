@@ -54,6 +54,7 @@ type daSubscriptionRelease struct {
 	// Non-nil once cleanup is requested. The time is only used for timings.
 	requestedAt atomic.Pointer[time.Time]
 	finished    chan struct{}
+	pending     *pendingUpdates
 }
 
 type windowsRuntime struct {
@@ -393,9 +394,10 @@ func (r *windowsRuntime) disconnect(session *daThreadSession) {
 // releaseSubscription runs on the DA thread and completes any caller's wait
 // after the group's COM resources and its subscription slot are released.
 func (r *windowsRuntime) releaseSubscription(session *daThreadSession, subscription *daSubscription, err error) {
+	subscription.invalidate(err)
 	delete(session.subscriptions, subscription.id)
 	r.subscriptionReleases.Delete(subscription.id)
-	subscription.teardown(session.server, err)
+	subscription.releaseCOM(session.server)
 	r.updateSubscriptionCount(len(session.subscriptions))
 	close(subscription.release.finished)
 }
@@ -692,7 +694,9 @@ func (r *windowsRuntime) Subscribe(ctx context.Context, request SubscribeRequest
 				failures <- err
 				return
 			}
-			r.handoffSubscription(ctx, session, subscription, accepted)
+			if err := r.handoffSubscription(ctx, session, subscription, accepted); err != nil {
+				failures <- err
+			}
 		},
 	}
 	if err := r.enqueue(ctx, command); err != nil {
@@ -717,19 +721,34 @@ func (r *windowsRuntime) Subscribe(ctx context.Context, request SubscribeRequest
 
 // handoffSubscription runs on the DA thread. The unbuffered send transfers
 // ownership to a receiving caller, and cancellation releases an unclaimed group.
-func (r *windowsRuntime) handoffSubscription(ctx context.Context, session *daThreadSession, subscription *daSubscription, accepted chan<- *daSubscription) {
+func (r *windowsRuntime) handoffSubscription(ctx context.Context, session *daThreadSession, subscription *daSubscription, accepted chan<- *daSubscription) error {
 	if ctx.Err() != nil {
 		subscription.teardown(session.server, abandonedSubscriptionError())
-		return
+		return nil
 	}
 	subscription.release.finished = make(chan struct{})
+	subscription.release.pending = subscription.pending
 	r.subscriptionReleases.Store(subscription.id, &subscription.release)
 	session.subscriptions[subscription.id] = subscription
 	r.updateSubscriptionCount(len(session.subscriptions))
+
+	// Publish the release slot before checking state. A terminal transition
+	// either sees this slot or makes the check fail.
+	if err := r.requireConnected(); err != nil {
+		failure := NewAdapterError(CodeSubscriptionInvalidated, "OPC DA runtime became unavailable during subscription setup")
+		r.releaseSubscription(session, subscription, failure)
+		return failure
+	}
 	select {
 	case accepted <- subscription:
+		return nil
 	case <-ctx.Done():
 		r.releaseSubscription(session, subscription, abandonedSubscriptionError())
+		return nil
+	case <-subscription.Done():
+		failure := subscription.Err()
+		r.releaseSubscription(session, subscription, failure)
+		return failure
 	}
 }
 
@@ -786,9 +805,21 @@ func (r *windowsRuntime) updateSubscriptionCount(count int) {
 	})
 }
 
+// invalidateLiveSubscriptions signals Go-owned handles from outside the DA
+// thread. The DA thread retains ownership of all COM resources and cleanup.
+func (r *windowsRuntime) invalidateLiveSubscriptions(err error) {
+	r.subscriptionReleases.Range(func(_, value any) bool {
+		if pending := value.(*daSubscriptionRelease).pending; pending != nil {
+			pending.invalidate(err)
+		}
+		return true
+	})
+}
+
 func (r *windowsRuntime) Shutdown(ctx context.Context) error {
 	r.stopOnce.Do(func() {
 		r.setState(RuntimeStateStopping)
+		r.invalidateLiveSubscriptions(NewAdapterError(CodeSubscriptionInvalidated, "OPC DA runtime is shutting down"))
 		close(r.stop)
 		_ = r.wake.signal()
 	})
@@ -904,6 +935,7 @@ func (r *windowsRuntime) markDegraded(reason string) {
 		status.SubscriptionCount = 0
 		status.DegradedReason = reason
 	})
+	r.invalidateLiveSubscriptions(NewAdapterError(CodeSubscriptionInvalidated, "OPC DA runtime is degraded; process restart is required"))
 }
 
 func (r *windowsRuntime) setState(state RuntimeState) {

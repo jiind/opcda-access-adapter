@@ -107,6 +107,11 @@ If COM cleanup triggers the watchdog, the runtime remains degraded until
 restart.
 [DA group invalidation order](validation/compatibility.md#da-group-invalidation-before-com-cleanup)
 
+Watchdog degradation and shutdown end active subscription handles before
+the DA thread completes COM cleanup. A group awaiting handoff is released
+if the runtime becomes unavailable during setup.
+[Runtime termination regression](validation/compatibility.md#da-subscription-invalidation-on-runtime-termination)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

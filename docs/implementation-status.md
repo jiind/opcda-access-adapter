@@ -100,7 +100,7 @@ and refreshes it when a later Read or notification reports a change.
 OPC UA keeps DA item access rights across Browse refreshes in the same
 connection generation. After reconnect, Read, Write, and explicit monitor
 creation use rights from the new connection as the source reports them.
-[Access rights result](validation/compatibility.md#opc-ua-access-rights-across-browse-and-reconnect)
+[Access rights result](validation/compatibility.md#opc-ua-browse-refresh-and-item-access-rights)
 
 OPC UA Browse refreshes known nodes at the configured address-space limit.
 Concurrent branch updates share one node budget. A response that exceeds it

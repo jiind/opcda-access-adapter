@@ -62,6 +62,11 @@ The DA thread checks release requests between commands, so a full command
 queue cannot prevent teardown. Once requested, release continues if the
 caller stops waiting.
 
+The DA thread pumps Windows messages during sustained command work. Each
+queued-message pass is bounded so command and release handling can resume.
+The existing Windows wait observes messages left in the queue after a pass.
+[Windows message wait](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-msgwaitformultipleobjectsex)
+
 DA 2.x Browse uses a mutable position, so each operation resets and traverses
 its path on that thread. Read and Write use registered handles. The bounded
 handle cache contains protocol metadata scoped to a connection generation,

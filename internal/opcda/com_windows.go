@@ -320,8 +320,10 @@ func waitForDAWork(handle windowsHandle, timeout time.Duration) error {
 }
 
 func pumpWindowMessages() {
+	// Leave another opportunity for DA commands when messages stay queued.
+	const messagesPerPass = 32
 	var message windowMessage
-	for {
+	for range messagesPerPass {
 		available, _, _ := procPeekMessageW.Call(
 			uintptr(unsafe.Pointer(&message)), 0, 0, 0, pmRemove,
 		)

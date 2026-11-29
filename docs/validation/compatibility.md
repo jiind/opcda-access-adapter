@@ -1422,6 +1422,18 @@ The corrected revision passed the Windows regression and the full OPC
 Foundation DA 2.05a fixture on both architectures.
 [Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46269466388) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46269466383)
 
+### STA message dispatch with queued DA work
+
+One Windows regression queues a timer callback on the DA thread and then
+processes 64 accepted commands. The callback must run before the final
+command. A second test queues 96 messages on the test's own thread and checks
+that a message-pump pass leaves some messages for `MsgWaitForMultipleObjectsEx`
+to dispatch through the ordinary wait path. [Windows STA message loop](https://learn.microsoft.com/en-us/windows/win32/com/single-threaded-apartments)
+
+Before the correction, both architectures dispatched the timer after all 64
+commands and consumed all 96 queued messages in one pass.
+[Windows regressions before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46270429367)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

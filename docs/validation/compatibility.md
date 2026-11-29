@@ -1166,10 +1166,12 @@ results, and the node budget.
 Follow-up Go tests on macOS arm64 exercised a source outage, a deadline,
 the DA registration limit, and a missing runtime result. Each first Read
 kept its error status. The previous code held the one slot after those
-failures and the next Read never reached DA. The correction passed 100
-race-detector repetitions, including overlapping Browse and Read results
-and a source-confirmed `VT_DATE` sample whose value the adapter cannot
-decode.
+failures and the next Read never reached DA. Tests for Write and monitored
+item creation found the same retention after refusal. A successful Write
+or DA group registration confirms the node before a later Read, including
+when the source becomes unavailable. The correction passed 100 race-detector
+repetitions with these cases, overlapping Browse and Read results, and a
+source-confirmed `VT_DATE` sample whose value the adapter cannot decode.
 
 ### OPC UA subscription result
 

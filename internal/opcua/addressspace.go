@@ -967,34 +967,62 @@ func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, 
 	s.learnItemMetadata(s.nodes[nodeKey(id)], canonicalType, rights, connectionGeneration)
 }
 
-// observeValueReads records source metadata and releases reservations that the
-// Read could not confirm. A nil result slice means no usable batch arrived.
 func (s *AddressSpace) observeValueReads(nodes []*Node, results []opcda.ReadResult, connectionGeneration uint64, maxNodes int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for index, observed := range nodes {
-		var result opcda.ReadResult
-		if index < len(results) {
-			result = results[index]
-		}
-		key := nodeKey(observed.ID)
-		current := s.nodes[key]
+		result := results[index]
 		rejected := result.HRESULTPresent && (result.HRESULT == OPCEUnknownItemID || result.HRESULT == OPCEInvalidItemID)
 		wrongItem := observed.unconfirmedDirectItem && result.ItemID != observed.ItemID
 		confirmed := result.CanonicalType != nil || result.AccessRights != nil || result.Value != nil || result.UndecodedSample != nil
 		if rejected || wrongItem || !confirmed {
-			// Keep nodes confirmed by Browse or another result while Read was running.
-			if current == observed && observed.unconfirmedDirectItem {
-				delete(s.nodes, key)
-			}
+			s.releaseUnconfirmedItem(observed)
 			continue
 		}
-		if current == nil && observed.unconfirmedDirectItem &&
-			len(s.nodes)-s.standardNodeCount < maxNodes {
-			// An overlapping Read may have released the provisional slot.
-			current = observed
-		}
-		s.learnItemMetadata(current, result.CanonicalType, result.AccessRights, connectionGeneration)
+		s.learnItemMetadata(s.nodeForObservation(observed, maxNodes), result.CanonicalType, result.AccessRights, connectionGeneration)
+	}
+}
+
+func (s *AddressSpace) confirmDirectItem(observed *Node, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64, maxNodes int) {
+	if observed == nil || !observed.unconfirmedDirectItem {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.learnItemMetadata(s.nodeForObservation(observed, maxNodes), canonicalType, rights, connectionGeneration)
+}
+
+// nodeForObservation runs under the write lock and accounts for a reservation
+// an overlapping operation released while the source call was pending.
+func (s *AddressSpace) nodeForObservation(observed *Node, maxNodes int) *Node {
+	current := s.nodes[nodeKey(observed.ID)]
+	if current == nil && observed.unconfirmedDirectItem && len(s.nodes)-s.standardNodeCount < maxNodes {
+		return observed
+	}
+	return current
+}
+
+// releaseUnconfirmedItems releases only the snapshots the caller resolved.
+// Source confirmation replaces the snapshot under the same write lock.
+func (s *AddressSpace) releaseUnconfirmedItems(nodes []*Node) {
+	if len(nodes) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, observed := range nodes {
+		s.releaseUnconfirmedItem(observed)
+	}
+}
+
+// releaseUnconfirmedItem runs under the address-space write lock.
+func (s *AddressSpace) releaseUnconfirmedItem(observed *Node) {
+	if observed == nil || !observed.unconfirmedDirectItem {
+		return
+	}
+	key := nodeKey(observed.ID)
+	if s.nodes[key] == observed {
+		delete(s.nodes, key)
 	}
 }
 

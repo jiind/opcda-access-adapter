@@ -1144,10 +1144,13 @@ func (s *SubscriptionService) createMonitoredItems(ctx context.Context, sessionT
 	connectionGeneration := s.runtime.Status(ctx).ConnectionGeneration
 	results := make([]MonitoredItemCreateResult, len(request.ItemsToCreate))
 	created := make([]*monitoredItem, len(request.ItemsToCreate))
+	nodes := make([]*Node, len(request.ItemsToCreate))
+	defer s.space.releaseUnconfirmedItems(nodes)
 	for index, create := range request.ItemsToCreate {
-		result, item := s.prepareMonitoredItem(subscription, create, request.TimestampsToReturn, connectionGeneration)
+		result, item, node := s.prepareMonitoredItem(subscription, create, request.TimestampsToReturn, connectionGeneration)
 		results[index] = result
 		created[index] = item
+		nodes[index] = node
 		if item != nil {
 			// Later entries in this request must see handles already accepted.
 			subscription.items[item.id] = item
@@ -1155,7 +1158,7 @@ func (s *SubscriptionService) createMonitoredItems(ctx context.Context, sessionT
 		}
 	}
 
-	if err := s.registerMonitoredItems(ctx, subscription, created, results); err != nil {
+	if err := s.registerMonitoredItems(ctx, subscription, created, nodes, results); err != nil {
 		status := statusForRuntimeError(err)
 		for index, item := range created {
 			if item != nil {
@@ -1185,7 +1188,7 @@ func rejectMonitoredItem(subscription *uaSubscription, item *monitoredItem, stat
 
 // registerMonitoredItems uses DA AddItems outcomes to finish each prepared
 // monitored item and selects a group that covers the active items.
-func (s *SubscriptionService) registerMonitoredItems(ctx context.Context, subscription *uaSubscription, created []*monitoredItem, results []MonitoredItemCreateResult) error {
+func (s *SubscriptionService) registerMonitoredItems(ctx context.Context, subscription *uaSubscription, created []*monitoredItem, nodes []*Node, results []MonitoredItemCreateResult) error {
 	if !slices.ContainsFunc(created, func(item *monitoredItem) bool { return item != nil && !item.notReadable }) {
 		return nil
 	}
@@ -1193,7 +1196,8 @@ func (s *SubscriptionService) registerMonitoredItems(ctx context.Context, subscr
 	if err != nil {
 		return err
 	}
-	byItemID := daRegistrationResults(group.Info().Items)
+	info := group.Info()
+	byItemID := daRegistrationResults(info.Items)
 	canReplace := subscription.keepsCurrentDAItems(byItemID)
 
 	addedActiveItem := false
@@ -1201,7 +1205,11 @@ func (s *SubscriptionService) registerMonitoredItems(ctx context.Context, subscr
 		if item == nil || item.notReadable {
 			continue
 		}
-		status := statusForDARegistration(byItemID[item.itemID])
+		registration := byItemID[item.itemID]
+		status := statusForDARegistration(registration)
+		if status == StatusGood || status == StatusBadNotReadable {
+			s.space.confirmDirectItem(nodes[index], registration.CanonicalType, registration.AccessRights, info.ConnectionGeneration, s.limits.MaxNodes)
+		}
 		switch status {
 		case StatusBadNotReadable:
 			// Part 4 reports denied reads through Publish after creation.
@@ -1275,22 +1283,22 @@ func (s *SubscriptionService) monitoredItemsResponse(request CreateMonitoredItem
 	}
 }
 
-// prepareMonitoredItem validates one request. It returns the result the client
-// will see and, when the item is acceptable, the item itself.
-func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription, create MonitoredItemCreateRequest, timestamps TimestampsToReturn, connectionGeneration uint64) (MonitoredItemCreateResult, *monitoredItem) {
+// prepareMonitoredItem validates one request and passes its resolved node to
+// the caller for confirmation or release.
+func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription, create MonitoredItemCreateRequest, timestamps TimestampsToReturn, connectionGeneration uint64) (MonitoredItemCreateResult, *monitoredItem, *Node) {
 	failed := func(status StatusCode) MonitoredItemCreateResult {
 		return MonitoredItemCreateResult{StatusCode: status, FilterResult: NullExtensionObject()}
 	}
 	if !create.MonitoringMode.Valid() {
-		return failed(StatusBadMonitoringModeInvalid), nil
+		return failed(StatusBadMonitoringModeInvalid), nil, nil
 	}
 	// The DA group reports whole item values, including arrays.
 	if create.ItemToMonitor.IndexRange != "" {
-		return failed(StatusBadIndexRangeInvalid), nil
+		return failed(StatusBadIndexRangeInvalid), nil, nil
 	}
 	if create.ItemToMonitor.AttributeID != AttributeValue {
 		// Only the Value attribute changes, so only it can be monitored here.
-		return failed(StatusBadAttributeIDInvalid), nil
+		return failed(StatusBadAttributeIDInvalid), nil, nil
 	}
 	// A.3.5: a percent deadband is the one filter a DA group can apply. One is
 	// accepted and passed to the group; anything else is refused rather than
@@ -1298,28 +1306,28 @@ func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription,
 	// will receive.
 	deadband, filterStatus := deadbandForFilter(create.RequestedParameters.Filter, DefaultBinaryLimits())
 	if filterStatus != StatusGood {
-		return failed(filterStatus), nil
+		return failed(filterStatus), nil, nil
 	}
 	// The group has one deadband, so every item in the subscription shares it.
 	// A second item asking for a different one cannot be honoured, and saying
 	// so is better than applying somebody else's.
 	if len(subscription.items) > 0 && subscription.deadband != deadband {
-		return failed(StatusBadMonitoredItemFilterUnsupported), nil
+		return failed(StatusBadMonitoredItemFilterUnsupported), nil, nil
 	}
 	// A node identifier naming a DA item can be monitored without having been
 	// browsed, since a source need not implement Browse at all.
 	node, kind := s.space.ResolveNode(create.ItemToMonitor.NodeID, s.limits.MaxNodes)
 	switch kind {
 	case NodeKindUnknown:
-		return failed(StatusBadNodeIdUnknown), nil
+		return failed(StatusBadNodeIdUnknown), nil, nil
 	case NodeKindItemProperty:
 		// OPC DA has no change notification for item properties: a group
 		// notifies on item values only. Monitoring one would mean the adapter
 		// inventing a sampling loop of its own, which is a source of updates
 		// the source never agreed to. A client that wants a property reads it.
-		return failed(StatusBadNotSupported), nil
+		return failed(StatusBadNotSupported), nil, nil
 	case NodeKindOther:
-		return failed(StatusBadAttributeIDInvalid), nil
+		return failed(StatusBadAttributeIDInvalid), nil, nil
 	}
 	// A node the source will not let anyone read is still created. OPC 10000-4
 	// 5.13.2.1: "the add operation for the item shall succeed and the bad
@@ -1343,12 +1351,12 @@ func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription,
 	// PercentDeadband is not supported, since an EURange is not configured**".
 	// The second half is this case, so it is not a generic unsupported filter.
 	if deadband > 0 && (node.TypeDefinition.Numeric != NodeIDAnalogItemType || !node.hasCurrentProperties(connectionGeneration)) {
-		return failed(StatusBadDeadbandFilterInvalid), nil
+		return failed(StatusBadDeadbandFilterInvalid), nil, node
 	}
 	if _, duplicate := subscription.byHandle[create.RequestedParameters.ClientHandle]; duplicate {
 		// Two items sharing a client handle would make notifications
 		// ambiguous, which is worse than refusing one of them.
-		return failed(StatusBadInvalidArgument), nil
+		return failed(StatusBadInvalidArgument), nil, node
 	}
 
 	subscription.deadband = deadband
@@ -1379,7 +1387,7 @@ func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription,
 		// per item and reporting anything larger would overstate it.
 		RevisedQueueSize: 1,
 		FilterResult:     NullExtensionObject(),
-	}, item
+	}, item, node
 }
 
 // requestedSamplingInterval reads a monitored item's requested sampling

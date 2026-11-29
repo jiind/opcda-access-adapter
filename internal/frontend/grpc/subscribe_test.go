@@ -361,8 +361,8 @@ func TestSubscribeEndsWhenSourceInvalidatesTheSubscription(t *testing.T) {
 	for {
 		message, err := stream.Recv()
 		if err == nil {
-			// A racing update that was already drained is acceptable; keep
-			// reading until the stream terminates.
+			// A send already handed to the transport may arrive while the
+			// stream terminates.
 			if message.GetUpdate() == nil {
 				t.Fatalf("unexpected stream message after invalidation: %+v", message)
 			}
@@ -606,4 +606,70 @@ func operationErrorDetail(t *testing.T, err error) *opcdav1.DAOperationError {
 	}
 	t.Fatalf("error carried no DAOperationError detail: %v", err)
 	return nil
+}
+
+type subscriptionInvalidatedOnDrain struct {
+	*fakeSubscription
+	failure error
+}
+
+func (subscription *subscriptionInvalidatedOnDrain) Drain() []opcda.SubscriptionValue {
+	values := subscription.fakeSubscription.Drain()
+	subscription.invalidate(subscription.failure)
+	return values
+}
+
+func TestSubscribeChecksSourceBeforeSending(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		beforeCreated bool
+	}{
+		{"group invalidated before creation response", true},
+		{"group invalidated after draining an update", false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			const item = "Exact.I4"
+			const id = "sub-7-3"
+			subscription := newFakeSubscription(subscriptionInfo(id, item))
+			failure := opcda.NewAdapterError(opcda.CodeSubscriptionInvalidated, "DA source disconnected")
+			var handle opcda.Subscription = subscription
+			if testCase.beforeCreated {
+				subscription.invalidate(failure)
+			} else {
+				handle = &subscriptionInvalidatedOnDrain{fakeSubscription: subscription, failure: failure}
+			}
+			runtime := &testRuntime{subscribe: func(context.Context, opcda.SubscribeRequest) (opcda.Subscription, error) {
+				return handle, nil
+			}}
+			client := newSubscribeHarness(t, runtime, Config{}).client
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			stream, err := client.Subscribe(ctx, subscribeRequest(item))
+			if !testCase.beforeCreated {
+				if err != nil {
+					t.Fatal(err)
+				}
+				first, err := stream.Recv()
+				if err != nil || first.GetCreated() == nil {
+					t.Fatalf("creation response failed, error %v", err)
+				}
+				subscription.push(notificationValue(item, 1, 0xC0, time.Time{}, false))
+			}
+			if err == nil {
+				_, err = stream.Recv()
+			}
+			if err == nil {
+				t.Fatal("the stream sent a message after DA invalidation")
+			}
+			if status.Code(err) != codes.Aborted {
+				t.Fatalf("stream ended with %v, want Aborted before the next message", err)
+			}
+			if detail := operationErrorDetail(t, err); detail.Code != string(opcda.CodeSubscriptionInvalidated) {
+				t.Errorf("stream detail = %s, want SUBSCRIPTION_INVALIDATED", detail.Code)
+			}
+			if released := runtime.unsubscribed(); len(released) != 1 || released[0] != id {
+				t.Errorf("released groups = %v, want exactly [%s]", released, id)
+			}
+		})
+	}
 }

@@ -55,11 +55,22 @@ func (s *Server) Subscribe(request *opcdav1.DASubscribeRequest, stream grpcgo.Se
 		_ = s.runtime.Unsubscribe(releaseCtx, info.ID)
 	}()
 
+	// Invalidation can happen after creation or Drain, before a message reaches
+	// the transport. Only start a send while the group is still live.
+	sendWhileActive := func(message *opcdav1.DASubscribeResponse) error {
+		select {
+		case <-subscription.Done():
+			return mapOperationError(subscription.Err())
+		default:
+			return stream.Send(message)
+		}
+	}
+
 	created, err := encodeSubscriptionCreated(info, s.config.MaxItemIDBytes)
 	if err != nil {
 		return err
 	}
-	if err := stream.Send(created); err != nil {
+	if err := sendWhileActive(created); err != nil {
 		return err
 	}
 
@@ -83,7 +94,7 @@ func (s *Server) Subscribe(request *opcdav1.DASubscribeRequest, stream grpcgo.Se
 		}
 		// Send blocks while the client is behind. That block is the only
 		// backpressure mechanism and must not be replaced by a buffer.
-		if err := stream.Send(update); err != nil {
+		if err := sendWhileActive(update); err != nil {
 			return err
 		}
 	}

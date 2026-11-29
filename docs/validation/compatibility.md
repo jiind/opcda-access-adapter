@@ -1375,6 +1375,17 @@ A gRPC client connected to a DA runtime test double with a requested rate of
 reported 3,600,000 ms. The corrected `created` message carries the exact
 requested and revised rates through the protobuf connection.
 
+The full OPC Foundation DA 2.05a fixture passed on Windows 386 and amd64 for
+the same PR. [Windows fixture results](https://github.com/jiind/opcda-access-adapter/actions/runs/46240406800)
+
+### gRPC Subscribe invalidation before send
+
+The in-memory gRPC regression invalidates a DA group before its creation
+response and immediately after draining an update. The earlier stream sent a
+message in both cases. The corrected stream ends with `Aborted` and
+`SUBSCRIPTION_INVALIDATED` before sending the next message. It requests group
+release exactly once in each case.
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

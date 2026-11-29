@@ -6,7 +6,7 @@ One `Subscribe` stream is exactly one OPC DA group. The request carries the
 items, `requested_update_rate_ms` (the group's `dwRequestedUpdateRate`), and an
 optional `percent_deadband`.
 
-The first stream message is always `created`. It reports the subscription
+The first message of a live stream is `created`. It reports the subscription
 identifier, the connection generation, the **server's** `revised_update_rate_ms`
 rather than the requested rate, and one status per item. An item the source
 refused keeps its exact HRESULT in that status instead of failing the whole
@@ -49,9 +49,10 @@ same way. The consequences are deliberate:
 
 Ending a stream for any reason releases the subscription. Values still pending
 when a subscription is invalidated are **discarded, never delivered**, because
-they belong to a connection generation that has ended. The adapter never
-resubscribes on its own and never replays a value: after an invalidated stream
-the client must call `Subscribe` again, and it receives a new
+they belong to a connection generation that has ended. Before starting a
+`created` or `update` send, the stream checks whether the group is still live.
+Messages already handed to HTTP/2 follow transport delivery. After an
+invalidated stream the client must call `Subscribe` again and receives a new
 generation-scoped identifier.
 
 `DARuntimeStatus.subscription_count` reports how many DA groups the runtime

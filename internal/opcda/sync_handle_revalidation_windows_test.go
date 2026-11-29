@@ -92,6 +92,9 @@ func newSyncHandleFixture() *syncHandleFixture {
 			if count != 1 {
 				return eInvalidArg
 			}
+			// Exercise a Go callback that grows the caller's stack while COM
+			// still holds its output addresses.
+			growSyncFixtureStack(64)
 			results := copySyncFixtureArray([]opcItemResult{{ServerHandle: 21, CanonicalDataType: uint16(VTI4), AccessRights: 3}})
 			errors := copySyncFixtureArray([]int32{0})
 			return replySyncFixturePair(resultsOut, errorsOut, results, errors, SOK)
@@ -127,6 +130,21 @@ func newSyncHandleFixture() *syncHandleFixture {
 		}),
 	}}
 	return fixture
+}
+
+//go:noinline
+func growSyncFixtureStack(depth int) byte {
+	var page [4096]byte
+	if depth == 0 {
+		return touchSyncFixturePage(&page)
+	}
+	return growSyncFixtureStack(depth-1) ^ touchSyncFixturePage(&page)
+}
+
+//go:noinline
+func touchSyncFixturePage(page *[4096]byte) byte {
+	page[0]++
+	return page[0]
 }
 
 func (fixture *syncHandleFixture) syncResult(count, requested uintptr) ([]uint32, []int32, HRESULT) {

@@ -1270,6 +1270,13 @@ the invalid handle again on the second request. The correction passed
 uses native call signatures and COM task-memory allocation for the
 controlled replies.
 
+The first native x86 run of PR #307, head
+`f1853d54572af3c13f1083c5bb87527cf6b354d1`, returned nil AddItems output
+arrays after the test callback returned success. The runtime now pins the
+COM output addresses for AddItems, Read, and Write. The regression also
+grows the Go stack in the callback before returning its AddItems arrays.
+[Initial x86 run](https://github.com/jiind/opcda-access-adapter/actions/runs/46233438756/job/141254122634)
+
 ### DA error code result
 
 PR #71 workflow run

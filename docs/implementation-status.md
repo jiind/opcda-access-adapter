@@ -151,6 +151,10 @@ registration. The current request returns its original result. A later
 explicit request can register that ItemID again, using the freed slot.
 [Handle revalidation results](validation/compatibility.md#invalid-cached-item-handles)
 
+AddItems, Read, and Write keep their COM output addresses pinned during
+the call. The Windows regression grows the Go stack inside a reentrant
+AddItems callback to exercise that lifetime.
+
 The real-DA fixture's guided service checks verify both startup records after
 the Application Event Log record ID captured before installation. The 386 and
 amd64 jobs passed occupied-listener rollback, same-config retry, and duplicate

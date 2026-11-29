@@ -588,6 +588,11 @@ also fails that node's Browse result and leaves discovery eligible for
 retry. A failed individual property in a successful lookup leaves just
 that fact unavailable.
 
+A source that confirms it lacks `IOPCItemProperties` yields an empty
+property inventory. If the DA connection drops before a queued property
+call executes, Browse reports `Bad_NotConnected` and a later request can
+retry discovery.
+
 Each successful discovery refreshes the property nodes from the current
 DA inventory. A vendor property keeps its UA NodeID when its description or
 VARTYPE changes. Properties absent from the new inventory are retired and

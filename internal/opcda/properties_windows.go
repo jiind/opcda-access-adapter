@@ -57,12 +57,22 @@ func queryPropertiesInterface(server *iopcServer) (*iopcItemProperties, bool, er
 	return properties, true, nil
 }
 
+func (session *daThreadSession) requireItemProperties() error {
+	if session.properties != nil {
+		return nil
+	}
+	if session.propertiesCapability == "unsupported" {
+		return NewAdapterError(CodePropertiesUnsupported, propertiesUnsupported)
+	}
+	return NewAdapterError(CodeRuntimeUnavailable, "OPC DA item properties are unavailable")
+}
+
 // queryAvailableProperties reports which properties the source offers for one
 // item. It answers what the source said, in the source's order; the adapter
 // adds nothing and removes nothing.
 func (session *daThreadSession) queryAvailableProperties(itemID string, limits Limits) ([]AvailableProperty, error) {
-	if session.properties == nil {
-		return nil, NewAdapterError(CodePropertiesUnsupported, propertiesUnsupported)
+	if err := session.requireItemProperties(); err != nil {
+		return nil, err
 	}
 	wide, err := syscall.UTF16PtrFromString(itemID)
 	if err != nil {
@@ -155,8 +165,8 @@ func (session *daThreadSession) queryAvailableProperties(itemID string, limits L
 // requested identifiers in size and order, and a per-property HRESULT stays a
 // result rather than failing the batch.
 func (session *daThreadSession) getItemProperties(request ItemPropertiesRequest, limits Limits) ([]ItemPropertyValue, error) {
-	if session.properties == nil {
-		return nil, NewAdapterError(CodePropertiesUnsupported, propertiesUnsupported)
+	if err := session.requireItemProperties(); err != nil {
+		return nil, err
 	}
 	wide, err := syscall.UTF16PtrFromString(request.ItemID)
 	if err != nil {
@@ -247,8 +257,8 @@ func (session *daThreadSession) getItemProperties(request ItemPropertiesRequest,
 // IOPCItemProperties without implementing this -- E_NOTIMPL is an answer, not
 // a failure, and means no property has one.
 func (session *daThreadSession) lookupItemIDs(request ItemPropertiesRequest, limits Limits) ([]PropertyItemID, error) {
-	if session.properties == nil {
-		return nil, NewAdapterError(CodePropertiesUnsupported, propertiesUnsupported)
+	if err := session.requireItemProperties(); err != nil {
+		return nil, err
 	}
 	wide, err := syscall.UTF16PtrFromString(request.ItemID)
 	if err != nil {

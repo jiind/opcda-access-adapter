@@ -29,6 +29,7 @@
 | OPC UA retry after failure reading property values | [Property lookup result](#opc-ua-retry-after-property-value-lookup-failure) |
 | OPC UA property metadata refresh and retirement | [Property inventory result](#opc-ua-vendor-property-refresh-and-retirement) |
 | OPC UA Write through a property after reconnect | [Property Write result](#opc-ua-property-write-after-a-da-connection-change) |
+| DA property requests queued across disconnect | [Property availability checks](#da-property-calls-during-disconnect) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -46,8 +47,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #290 head `70255d6be1460b25d8b27d866fdc9fa942b4724a`, checked out as PR merge `9d9db32`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46210704863/job/141183545702), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46210704863/job/141183545823) |
-| PR #290 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46210704864) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #291 head `80074072fa74ed9793c2b02edebc5a9b208a994e`, checked out as PR merge `a3176dc`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46211177957/job/141185006012), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46211177957/job/141185005770) |
+| PR #291 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows test of queued property Write registration and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46211177980) |
 
 ### Graybox on the Windows laptop
 
@@ -939,6 +940,14 @@ and confirmation flags only.
 The OPC UA regression passed 100 repetitions under the race detector. A
 Windows unit regression checks that a stale request row is refused before
 DA registration while the current rows reach canonical type validation.
+
+### DA property calls during disconnect
+
+The Windows unit regressions use the native session's disconnect transition
+to check QueryAvailableProperties, GetItemProperties, and LookupItemIDs.
+All three report `RUNTIME_UNAVAILABLE` once the session disconnects.
+The same calls report `PROPERTIES_UNSUPPORTED` when the source capability
+explicitly records an absent `IOPCItemProperties` interface.
 
 ### OPC UA subscription result
 

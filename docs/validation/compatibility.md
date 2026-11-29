@@ -58,8 +58,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #303 head `4fa2f30db608114074a1124c79564b6656ec452b`, checked out as PR merge `eb39c0a`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, DA BrowseName and reference uniqueness checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46229487014/job/141241875023), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46229487014/job/141241874842) |
-| PR #303 and main CI | PR head above and main `b73947e8addc1c7628ebf2c5e749238c4bfbe496`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed for each revision, including the shared Browse reference names regression on Windows and the independent OPC UA client suites. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46229487030), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46229825003) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #304 head `8c3a34aeea903b80fe7116fc78452bc272b0892f`, checked out as PR merge `4e957d2`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, gRPC stream close and DA group release, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46230413465/job/141244743094), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46230413465/job/141244743227) |
+| PR #304 and main CI | PR head above and main `ea5a6e2074322e2040835c1a05c101fd67f9443d`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed for each revision, including the saturated command queue group release regression and the independent OPC UA client suites. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46230413510), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46230785153) |
 
 ### Graybox on the Windows laptop
 
@@ -1147,6 +1147,21 @@ Three Go tests passed 100 race-detector repetitions. The shared-item test
 counted DA Browse calls and confirmed that the cached parent needed no
 additional source query to return the current names.
 [OPC UA Part 4 §7.29](https://reference.opcfoundation.org/specs/OPC-10000-4/7.29)
+
+### OPC UA direct Read with a one-node budget
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64 connected
+to the scripted source with Browse disabled and one address-space slot
+available for DA items. In three comparisons, both revisions returned
+`Bad_NodeIdUnknown` for the absent ItemID. The earlier revision retained
+the slot and refused the next valid ItemID. The corrected revision returned
+the expected Int32 and source timestamp. A second valid ItemID was refused
+once the confirmed item occupied the slot, and the confirmed item stayed
+readable.
+
+Four Go tests passed 100 race-detector repetitions, covering slot reclamation
+after source rejection, preservation of Browse discovery and overlapping Read
+results, and the node budget.
 
 ### OPC UA subscription result
 

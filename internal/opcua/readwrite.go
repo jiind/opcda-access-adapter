@@ -400,7 +400,7 @@ func (s *DataAccessService) Read(ctx context.Context, request ReadRequest, now t
 	// per-item semantics; other attributes are answered from the address space.
 	itemIDs := make([]opcda.DAItemID, 0, len(request.NodesToRead))
 	positions := make([]int, 0, len(request.NodesToRead))
-	readNodes := make(map[int]NodeID, len(request.NodesToRead))
+	readNodes := make([]*Node, 0, len(request.NodesToRead))
 	// Table A.1 property reads are answered one at a time. Each names its own
 	// item and its own DA property identifiers, and there is no DA call that
 	// reads properties of several items at once.
@@ -461,7 +461,7 @@ func (s *DataAccessService) Read(ctx context.Context, request ReadRequest, now t
 		}
 		itemIDs = append(itemIDs, node.ItemID)
 		positions = append(positions, index)
-		readNodes[index] = node.ID
+		readNodes = append(readNodes, node)
 	}
 
 	if len(itemIDs) > 0 {
@@ -500,7 +500,7 @@ func failedDataValue(status StatusCode) DataValue {
 // readFromSource performs one device Read and maps each result. A method-level
 // source failure gives every requested node the same status rather than
 // pretending some succeeded.
-func (s *DataAccessService) readFromSource(ctx context.Context, itemIDs []opcda.DAItemID, positions []int, nodes map[int]NodeID, results []DataValue, timestamps TimestampsToReturn, now time.Time, connectionGeneration uint64) {
+func (s *DataAccessService) readFromSource(ctx context.Context, itemIDs []opcda.DAItemID, positions []int, nodes []*Node, results []DataValue, timestamps TimestampsToReturn, now time.Time, connectionGeneration uint64) {
 	readCtx, cancel := context.WithTimeout(ctx, s.limits.RequestTimeout)
 	defer cancel()
 
@@ -521,13 +521,9 @@ func (s *DataAccessService) readFromSource(ctx context.Context, itemIDs []opcda.
 		return
 	}
 	for offset, index := range positions {
-		result := sourceResults[offset]
-		results[index] = dataValueForRead(result, timestamps, now)
-		// The source has just told us the item's canonical type and access
-		// rights, which a Browse never reports. Recording them makes the node
-		// accurate for every client that follows.
-		s.space.LearnFromRead(nodes[index], result.CanonicalType, result.AccessRights, connectionGeneration)
+		results[index] = dataValueForRead(sourceResults[offset], timestamps, now)
 	}
+	s.space.observeValueReads(nodes, sourceResults, connectionGeneration, s.limits.MaxNodes)
 }
 
 // dataValueForRead maps one DA result onto a DataValue using the Part 8

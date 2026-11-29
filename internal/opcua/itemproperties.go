@@ -452,6 +452,7 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 	item.MinimumSamplingIntervalKnown = facts.scanRateKnown && facts.scanRate >= 0
 	item.populationGeneration = generation
 	item.propertiesDiscovered = true
+	item.unconfirmedDirectItem = false
 	// Annex A.3.1.3 chooses the type from the properties the source offers, so
 	// the type is set here, where those are known, rather than at item creation
 	// where they are not.

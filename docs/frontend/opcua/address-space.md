@@ -135,6 +135,11 @@ with an escaped ItemID or a stable digest. Direct requests can still use
 identifiers refer to the same variable once it is known. DA operations use the
 exact ItemID and the access rights of the current DA connection.
 
+A direct Read reserves a slot in the address space when the client supplies
+an ItemID the adapter has yet to confirm. If DA rejects it as unknown or
+invalid, the provisional slot becomes available to a later request. A node
+already confirmed by Browse or an overlapping Read stays in the address space.
+
 Before Browse supplies a name, an item uses its exact ItemID as DisplayName.
 Its initial BrowseName uses the ItemID when it fits the QualifiedName bounds.
 An escaped ItemID or a stable digest keeps the initial BrowseName within 512

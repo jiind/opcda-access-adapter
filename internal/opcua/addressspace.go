@@ -220,6 +220,8 @@ type Node struct {
 	// ItemID is the exact DA ItemID a variable stands for. It is empty for a
 	// folder, because design §35.2 forbids inventing an ItemID for a branch.
 	ItemID opcda.DAItemID
+	// Direct resolution reserves a slot until the DA source confirms the item.
+	unconfirmedDirectItem bool
 
 	// LocalValue answers a variable the server reports about itself, such as
 	// the standard NamespaceArray or ServerStatus. It is nil for every
@@ -662,10 +664,11 @@ func (s *AddressSpace) ResolveVariable(id NodeID, maxNodes int) (*Node, bool) {
 		// nobody has asked for yet is not known to be analog or discrete, but it
 		// is known to be a DA item, and BaseDataVariableType is a type Annex A
 		// does not offer.
-		TypeDefinition: NumericNodeID(0, NodeIDDataItemType),
-		ValueRank:      ValueRankAny,
-		ItemID:         itemID,
-		DataType:       NumericNodeID(0, NodeIDBaseDataType),
+		TypeDefinition:        NumericNodeID(0, NodeIDDataItemType),
+		ValueRank:             ValueRankAny,
+		ItemID:                itemID,
+		DataType:              NumericNodeID(0, NodeIDBaseDataType),
+		unconfirmedDirectItem: true,
 	}
 	node.AccessLevel, node.AccessRightsKnown = accessLevelFor(nil)
 	s.nodes[nodeKey(node.ID)] = node
@@ -888,6 +891,7 @@ func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, 
 
 	node.Class = NodeClassVariable
 	node.ItemID = *entry.ItemID
+	node.unconfirmedDirectItem = false
 	if node.TypeDefinition.IsNull() {
 		// Annex A.3.1.3 describes the default until properties are known.
 		node.TypeDefinition = NumericNodeID(0, NodeIDDataItemType)
@@ -960,18 +964,52 @@ func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	node, ok := s.nodes[nodeKey(id)]
-	if !ok || node.Class != NodeClassVariable || connectionGeneration < node.accessGeneration {
+	s.learnItemMetadata(s.nodes[nodeKey(id)], canonicalType, rights, connectionGeneration)
+}
+
+func (s *AddressSpace) observeValueReads(nodes []*Node, results []opcda.ReadResult, connectionGeneration uint64, maxNodes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index, observed := range nodes {
+		result := results[index]
+		if observed.unconfirmedDirectItem && result.ItemID != observed.ItemID {
+			continue
+		}
+		key := nodeKey(observed.ID)
+		current := s.nodes[key]
+		if result.HRESULTPresent && (result.HRESULT == OPCEUnknownItemID || result.HRESULT == OPCEInvalidItemID) {
+			// Keep nodes confirmed by Browse or another result while Read was running.
+			if current == observed && observed.unconfirmedDirectItem {
+				delete(s.nodes, key)
+			}
+			continue
+		}
+		if result.CanonicalType == nil && result.AccessRights == nil && result.Value == nil {
+			continue
+		}
+		if current == nil && observed.unconfirmedDirectItem &&
+			len(s.nodes)-s.standardNodeCount < maxNodes {
+			// An overlapping Read may have released the provisional slot.
+			current = observed
+		}
+		s.learnItemMetadata(current, result.CanonicalType, result.AccessRights, connectionGeneration)
+	}
+}
+
+// learnItemMetadata runs under the address-space write lock.
+func (s *AddressSpace) learnItemMetadata(node *Node, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64) {
+	if node == nil || node.Class != NodeClassVariable || connectionGeneration < node.accessGeneration {
 		return
 	}
 	learnType := canonicalType != nil && (node.canonicalType == nil || *node.canonicalType != *canonicalType)
 	learnRights := rights != nil && (!node.AccessRightsKnown || connectionGeneration > node.accessGeneration)
-	if !learnType && !learnRights {
+	if !learnType && !learnRights && !node.unconfirmedDirectItem {
 		return
 	}
 
 	// Readers can hold the previous node while its metadata is learned.
 	enriched := *node
+	enriched.unconfirmedDirectItem = false
 	if learnType {
 		applyDAVariableType(&enriched, *canonicalType)
 	}
@@ -979,7 +1017,7 @@ func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, 
 		enriched.AccessLevel, enriched.AccessRightsKnown = accessLevelFor(rights)
 		enriched.accessGeneration = connectionGeneration
 	}
-	s.nodes[nodeKey(id)] = &enriched
+	s.nodes[nodeKey(node.ID)] = &enriched
 }
 
 // NodeCount reports how many nodes the space holds, for diagnostics.

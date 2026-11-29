@@ -176,6 +176,11 @@ can still accept a release, and DA-thread cleanup continues after the caller
 stops waiting. The Windows regression fills the queue, cancels the release
 wait, and checks that the group is invalidated and its slot freed.
 
+An OPC UA direct Read releases its provisional address-space slot when DA
+reports an unknown or invalid ItemID. A later valid ItemID can use the slot.
+Regression coverage also checks that overlapping Browse and Read results
+preserve a node the source already confirmed.
+
 OPC UA Publish chooses among ready subscriptions by priority and rotates
 those of equal priority. Each subscription uses its own revised publishing
 interval to determine when a keep-alive is due. Both fixture architectures

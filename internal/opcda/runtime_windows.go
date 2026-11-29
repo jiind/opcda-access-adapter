@@ -83,11 +83,15 @@ type daSubscriptionRelease struct {
 type windowsRuntime struct {
 	config   Config
 	commands chan daThreadCommand
-	wake     windowsHandle
 	stop     chan struct{}
 	stopped  chan struct{}
 	stopOnce sync.Once
 	degraded atomic.Bool
+
+	// The DA thread waits on and closes wake. Other goroutines hold wakeMu
+	// when signaling so the handle stays valid through SetEvent.
+	wakeMu sync.Mutex
+	wake   windowsHandle
 
 	// One release slot per live group keeps teardown independent of command
 	// queue capacity. Callers see only the Go-owned release state.
@@ -151,7 +155,7 @@ func (r *windowsRuntime) runDAThread(started chan<- error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(r.stopped)
-	defer r.wake.close()
+	defer r.closeWakeEvent()
 
 	initialized, err := coInitializeSTA()
 	if err != nil {
@@ -837,7 +841,7 @@ func (r *windowsRuntime) Shutdown(ctx context.Context) error {
 		r.setState(RuntimeStateStopping)
 		r.invalidateLiveSubscriptions(NewAdapterError(CodeSubscriptionInvalidated, "OPC DA runtime is shutting down"))
 		close(r.stop)
-		_ = r.wake.signal()
+		_ = r.signalWakeEvent()
 	})
 	select {
 	case <-r.stopped:
@@ -893,7 +897,7 @@ func (r *windowsRuntime) admitCommand(contextErr error, command daThreadCommand)
 }
 
 func (r *windowsRuntime) signalWork(operation string) error {
-	if err := r.wake.signal(); err != nil {
+	if err := r.signalWakeEvent(); err != nil {
 		r.markDegraded("failed to wake the DA thread; process restart is required")
 		return &AdapterError{
 			Code:    CodeRuntimeUnavailable,
@@ -902,6 +906,23 @@ func (r *windowsRuntime) signalWork(operation string) error {
 		}
 	}
 	return nil
+}
+
+func (r *windowsRuntime) signalWakeEvent() error {
+	r.wakeMu.Lock()
+	defer r.wakeMu.Unlock()
+	if r.wake == 0 {
+		// The DA thread has finished its work. Pending calls observe stopped.
+		return nil
+	}
+	return r.wake.signal()
+}
+
+func (r *windowsRuntime) closeWakeEvent() {
+	r.wakeMu.Lock()
+	defer r.wakeMu.Unlock()
+	r.wake.close()
+	r.wake = 0
 }
 
 func (r *windowsRuntime) handleOperationFailure(session *daThreadSession, err error) {

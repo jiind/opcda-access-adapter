@@ -133,6 +133,10 @@ can finish the active call and publish its result. Completed cleanup releases
 the pending command queue, so stopped status reports zero queued commands.
 [Shutdown queue regression](validation/compatibility.md#da-command-queue-during-shutdown)
 
+DA shutdown retires the Windows wake event before it completes. A delayed
+wake request after retirement proceeds to the caller's completion wait.
+[Wake event lifecycle](validation/compatibility.md#da-wake-event-during-runtime-shutdown)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

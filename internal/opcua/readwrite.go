@@ -550,9 +550,10 @@ func dataValueForRead(result opcda.ReadResult, timestamps TimestampsToReturn, no
 
 	// A DA timestamp becomes the SourceTimestamp, and its absence is preserved
 	// rather than filled in with the adapter's own clock.
-	if result.Value != nil && result.Value.TimestampPresent &&
-		(timestamps == TimestampsSource || timestamps == TimestampsBoth) {
-		value.SourceTimestamp = result.Value.Timestamp
+	if timestamps == TimestampsSource || timestamps == TimestampsBoth {
+		if metadata, present := result.SourceSampleMetadata(); present && metadata.TimestampPresent {
+			value.SourceTimestamp = metadata.Timestamp
+		}
 	}
 	if timestamps == TimestampsServer || timestamps == TimestampsBoth {
 		value.ServerTimestamp = now

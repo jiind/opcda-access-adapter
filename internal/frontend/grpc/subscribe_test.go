@@ -250,6 +250,29 @@ func TestSubscribeStreamsCreatedThenPreservedUpdates(t *testing.T) {
 	if scalar, ok := value.Value.Value.(*opcdav1.DAScalarValue_I4Value); !ok || scalar.I4Value != 4242 {
 		t.Fatalf("scalar = %#v", value.Value.Value)
 	}
+
+	actual := opcda.VTDate
+	subscription.push(opcda.SubscriptionValue{
+		ItemID: "Exact.I4", VarType: &actual, HRESULT: opcda.SFalse, HRESULTPresent: true,
+		ErrorCode: string(opcda.CodeUnsupportedVarType),
+		UndecodedSample: &opcda.DASampleMetadata{
+			QualityRaw: 0xA1C0, Timestamp: timestamp, TimestampPresent: true,
+		},
+	})
+	third, err := stream.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := third.GetUpdate().GetValues(); len(got) != 1 {
+		t.Fatalf("third stream message has %d values, want 1", len(got))
+	}
+	value = third.GetUpdate().Values[0]
+	if value.Ok || value.ItemId != "Exact.I4" || value.DataType.GetRaw() != uint32(actual) || value.Hresult.GetRaw() != uint32(opcda.SFalse) ||
+		value.ErrorCode != string(opcda.CodeUnsupportedVarType) || value.Value != nil || value.ArrayValue != nil ||
+		!value.QualityPresent || value.QualityRaw != 0xA1C0 || !value.TimestampPresent ||
+		value.TimestampUnixSeconds != timestamp.Unix() || value.TimestampNanos != 400 {
+		t.Fatal("undecoded notification lost its error or source metadata")
+	}
 }
 
 func TestSubscribeUnsubscribesWhenClientCancels(t *testing.T) {

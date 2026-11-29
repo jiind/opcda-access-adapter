@@ -178,11 +178,28 @@ func EncodeReadResult(result opcda.ReadResult, fields *ReadResultFields) ReadRes
 		fields.hresults[slot] = result.HRESULT.Representation()
 		encoded.HRESULT = &fields.hresults[slot]
 	}
-	if result.Value == nil || result.ErrorCode != "" || !result.HRESULTPresent || result.HRESULT.Failed() {
+	if !result.HRESULTPresent || result.HRESULT.Failed() {
+		return encoded
+	}
+	metadata, present := result.SourceSampleMetadata()
+	if !present {
+		return encoded
+	}
+	fields.qualities[slot] = metadata.QualityRaw
+	encoded.Quality = &fields.qualities[slot]
+	if metadata.TimestampPresent {
+		utc := metadata.Timestamp.UTC()
+		if year := utc.Year(); year >= 0 && year < 10000 {
+			fields.timestamps[slot] = string(utc.AppendFormat(fields.scratch[:0], time.RFC3339Nano))
+			encoded.Timestamp = &fields.timestamps[slot]
+			encoded.TimestampPresent = true
+		}
+	}
+	if result.Value == nil || result.ErrorCode != "" {
 		return encoded
 	}
 
-	// 2. 원본 값을 손실 없이 표현하고 시각의 존재 여부를 별도로 유지한다.
+	// 2. 원본 값을 손실 없이 표현한다.
 	value, encoding, err := EncodeValue(result.Value.VarType, result.Value.Value)
 	if err != nil {
 		encoded.ErrorCode = string(opcda.CodeInvalidValue)
@@ -191,23 +208,13 @@ func EncodeReadResult(result opcda.ReadResult, fields *ReadResultFields) ReadRes
 		}
 		return encoded
 	}
-	var timestamp *string
-	if result.Value.TimestampPresent {
-		utc := result.Value.Timestamp.UTC()
-		if year := utc.Year(); year < 0 || year >= 10000 {
-			encoded.ErrorCode = string(opcda.CodeInvalidValue)
-			return encoded
-		}
-		fields.timestamps[slot] = string(utc.AppendFormat(fields.scratch[:0], time.RFC3339Nano))
-		timestamp = &fields.timestamps[slot]
+	if metadata.TimestampPresent && !encoded.TimestampPresent {
+		encoded.ErrorCode = string(opcda.CodeInvalidValue)
+		return encoded
 	}
 	encoded.OK = true
 	encoded.Value = value
 	encoded.ValueEncoding = encoding
-	fields.qualities[slot] = result.Value.QualityRaw
-	encoded.Quality = &fields.qualities[slot]
-	encoded.TimestampPresent = result.Value.TimestampPresent
-	encoded.Timestamp = timestamp
 	return encoded
 }
 

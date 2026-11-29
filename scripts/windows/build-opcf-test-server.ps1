@@ -217,7 +217,8 @@ $analogFixture = @'
     </Children>
   </BrowseElement>
 '@
-# This item can be registered and returns OPC_E_BADRIGHTS from device Read.
+# The WriteOnly item returns OPC_E_BADRIGHTS from device Read. The Date item
+# returns a successful DA sample with a value type the adapter cannot decode.
 $accessFixture = @'
   <BrowseElement ElementName="ValidationAccess">
     <Children>
@@ -225,6 +226,13 @@ $accessFixture = @'
         <Item>
           <Value xsi:type="xsd:int">1</Value>
           <Property PropertyID="5" xsi:type="xsd:int">2</Property>
+        </Item>
+      </BrowseElement>
+      <BrowseElement ElementName="Date">
+        <Item>
+          <Value xsi:type="xsd:dateTime">2002-01-02T03:04:05Z</Value>
+          <Property PropertyID="3" xsi:type="xsd:unsignedShort">41408</Property>
+          <Property PropertyID="5" xsi:type="xsd:int">1</Property>
         </Item>
       </BrowseElement>
     </Children>

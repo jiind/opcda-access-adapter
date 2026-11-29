@@ -146,6 +146,11 @@ are absent for the failed sample. The Windows callback regression separates
 a failed item from a defined `VT_EMPTY` in the same batch.
 [Read denial result](validation/compatibility.md#failed-da-read-sample-metadata)
 
+When a DA item succeeds and its value cannot be decoded, the core preserves
+the sample's raw Quality and timestamp alongside the adapter error. HTTP,
+gRPC, and MCP expose the metadata with the item result. OPC UA returns the
+source timestamp when requested. [Undecoded samples](validation/compatibility.md#da-sample-metadata-when-value-decoding-fails)
+
 An item-level `OPC_E_INVALIDHANDLE` retires the matching cached Read or Write
 registration. The current request returns its original result. A later
 explicit request can register that ItemID again, using the freed slot.

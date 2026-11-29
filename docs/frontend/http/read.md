@@ -32,6 +32,10 @@ An item with a failed source HRESULT keeps that HRESULT and any canonical type
 and access rights from registration. Its actual VARTYPE, value, Quality, and
 source timestamp are absent.
 
+When the source HRESULT succeeds and the adapter cannot represent its value,
+the item reports the adapter error and carries the actual type, raw Quality,
+and any representable source timestamp.
+
 ## Read value representation
 
 | VARTYPE | v0 HTTP representation |

@@ -1876,8 +1876,10 @@ try {
         Write-Host 'HTTP_ITEM_PROPERTIES_PASS offered=none valuesLogged=false'
     }
 
-    $partial = Read-Items @('Test/Int32', '__opcda_adapter_invalid_item__', 'ValidationAccess/WriteOnly')
-    Assert-True ($partial.results.Count -eq 3) 'partial Read result count changed'
+    $readStarted = [DateTimeOffset]::UtcNow.AddSeconds(-1)
+    $partial = Read-Items @('Test/Int32', '__opcda_adapter_invalid_item__', 'ValidationAccess/WriteOnly', 'ValidationAccess/Date')
+    $readEnded = [DateTimeOffset]::UtcNow.AddSeconds(1)
+    Assert-True ($partial.results.Count -eq 4) 'partial Read result count changed'
     $known = $partial.results[0]
     $unknown = $partial.results[1]
     Assert-True ($known.itemId -ceq 'Test/Int32' -and [bool]$known.ok) 'known Read item failed or moved'
@@ -1898,6 +1900,16 @@ try {
         -not (Test-JSONProperty $deniedRead 'quality') -and -not [bool]$deniedRead.timestampPresent -and
         $null -eq $deniedRead.timestamp) 'failed Read exposed undefined sample metadata'
     Write-Host 'HTTP_DA_READ_FAILURE_PASS hresult=0xC0040006 actualTypeAbsent=true canonicalTypePresent=true valuesLogged=false'
+    $dateRead = $partial.results[3]
+    Assert-True ($dateRead.itemId -ceq 'ValidationAccess/Date' -and -not [bool]$dateRead.ok -and
+        $dateRead.errorCode -ceq 'UNSUPPORTED_VARTYPE' -and $dateRead.hresult.hex -ceq '0x00000000' -and
+        $dateRead.dataType.name -ceq 'VT_DATE' -and $dateRead.canonicalDataType.name -ceq 'VT_DATE' -and
+        -not (Test-JSONProperty $dateRead 'value')) 'undecoded Date did not preserve its DA type and result'
+    Assert-True ([int]$dateRead.quality -eq 0xA1C0) 'undecoded Date lost its raw DA Quality'
+    Assert-True ([bool]$dateRead.timestampPresent -and $null -ne $dateRead.timestamp -and
+        [DateTimeOffset]$dateRead.timestamp -ge $readStarted -and [DateTimeOffset]$dateRead.timestamp -le $readEnded) `
+        'undecoded Date lost the source timestamp for the device Read'
+    Write-Host 'HTTP_DA_UNDECODED_SAMPLE_PASS type=VT_DATE qualityPreserved=true timestampPreserved=true valuesLogged=false'
 
     Stop-Adapter $adapter
     $adapter = $null

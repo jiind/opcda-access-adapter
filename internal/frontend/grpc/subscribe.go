@@ -170,18 +170,7 @@ func encodeSubscriptionUpdate(values []opcda.SubscriptionValue, maxItemIDBytes i
 		if err := validateText(string(value.ItemID), "subscription ItemID", maxItemIDBytes); err != nil {
 			return nil, internalResultMismatch("runtime returned an invalid notification ItemID")
 		}
-		// A notification entry has the same shape and the same semantics as a
-		// device Read result, so it is encoded by the same function.
-		encoded, err := encodeReadResult(opcda.ReadResult{
-			ItemID:         value.ItemID,
-			Value:          value.Value,
-			VarType:        value.VarType,
-			CanonicalType:  value.CanonicalType,
-			AccessRights:   value.AccessRights,
-			HRESULT:        value.HRESULT,
-			HRESULTPresent: value.HRESULTPresent,
-			ErrorCode:      value.ErrorCode,
-		})
+		encoded, err := encodeReadResult(opcda.ReadResult(value))
 		if err != nil {
 			return nil, err
 		}

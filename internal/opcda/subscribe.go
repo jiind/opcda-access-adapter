@@ -37,19 +37,9 @@ type SubscriptionItemStatus struct {
 	ErrorCode      string
 }
 
-// SubscriptionValue is one coalesced OnDataChange entry. Its shape mirrors
-// ReadResult so an item the source reported as failed keeps its exact HRESULT
-// instead of being silently dropped from the batch.
-type SubscriptionValue struct {
-	ItemID         DAItemID
-	Value          *DAValue
-	VarType        *DAVarType
-	CanonicalType  *DAVarType
-	AccessRights   *DAAccessRights
-	HRESULT        HRESULT
-	HRESULTPresent bool
-	ErrorCode      string
-}
+// SubscriptionValue is one coalesced OnDataChange entry. It carries the same
+// source fields and item errors as a Read result.
+type SubscriptionValue ReadResult
 
 // SubscriptionInfo is an immutable snapshot taken when the DA group was
 // created. RevisedUpdateRate is the server's answer, never the requested value.

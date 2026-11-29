@@ -173,7 +173,7 @@ func (s *Server) next(ctx context.Context, input subscriptionInput) (any, error)
 	for index, value := range values {
 		_, active := owned.items[value.ItemID]
 		_, duplicate := seen[value.ItemID]
-		read := opcda.ReadResult{ItemID: value.ItemID, Value: value.Value, VarType: value.VarType, CanonicalType: value.CanonicalType, AccessRights: value.AccessRights, HRESULT: value.HRESULT, HRESULTPresent: value.HRESULTPresent, ErrorCode: value.ErrorCode}
+		read := opcda.ReadResult(value)
 		if !active || duplicate || !validReadResult(read) {
 			return nil, mismatch()
 		}

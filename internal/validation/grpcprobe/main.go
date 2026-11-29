@@ -146,15 +146,18 @@ func validateScenario(ctx context.Context, client opcdav1.OPCDAAccessClient, exp
 		}
 	}
 
+	readStarted := time.Now().Add(-time.Second)
 	partial, err := client.Read(ctx, &opcdav1.DAReadRequest{Items: []*opcdav1.DAReadItem{
 		{ItemId: "Test/Int32"},
 		{ItemId: "__opcda_adapter_invalid_item__"},
 		{ItemId: "ValidationAccess/WriteOnly"},
+		{ItemId: "ValidationAccess/Date"},
 	}})
+	readEnded := time.Now().Add(time.Second)
 	if err != nil {
 		return "", fmt.Errorf("partial Read: %w", err)
 	}
-	if len(partial.Results) != 3 {
+	if len(partial.Results) != 4 {
 		return "", fmt.Errorf("partial Read result count changed")
 	}
 	known, unknown := partial.Results[0], partial.Results[1]
@@ -178,6 +181,20 @@ func validateScenario(ctx context.Context, client opcdav1.OPCDAAccessClient, exp
 		return "", fmt.Errorf("failed Read exposed undefined sample metadata")
 	}
 	fmt.Println("GRPC_DA_READ_FAILURE_PASS hresult=0xC0040006 actualTypeAbsent=true canonicalTypePresent=true valuesLogged=false")
+	dateRead := partial.Results[3]
+	if dateRead.Ok || dateRead.ItemId != "ValidationAccess/Date" || dateRead.ErrorCode != string(opcda.CodeUnsupportedVarType) ||
+		dateRead.Hresult == nil || dateRead.Hresult.Raw != 0 || dateRead.DataType.GetRaw() != uint32(opcda.VTDate) ||
+		dateRead.CanonicalDataType.GetRaw() != uint32(opcda.VTDate) || dateRead.Value != nil || dateRead.ArrayValue != nil {
+		return "", fmt.Errorf("undecoded Date did not preserve its DA type and result")
+	}
+	if !dateRead.QualityPresent || dateRead.QualityRaw != 0xA1C0 {
+		return "", fmt.Errorf("undecoded Date lost its raw DA Quality")
+	}
+	timestamp := time.Unix(dateRead.TimestampUnixSeconds, int64(dateRead.TimestampNanos))
+	if !dateRead.TimestampPresent || timestamp.Before(readStarted) || timestamp.After(readEnded) {
+		return "", fmt.Errorf("undecoded Date lost the source timestamp for the device Read")
+	}
+	fmt.Println("GRPC_DA_UNDECODED_SAMPLE_PASS type=VT_DATE qualityPreserved=true timestampPreserved=true valuesLogged=false")
 	if err := validateFixtureArrays(ctx, client, writeEnabled); err != nil {
 		return "", err
 	}

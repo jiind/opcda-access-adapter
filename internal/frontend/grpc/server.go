@@ -421,6 +421,15 @@ func encodeReadResult(result opcda.ReadResult) (*opcdav1.DAReadResult, error) {
 	}
 	if result.HRESULTPresent {
 		encoded.Hresult = encodeHRESULT(result.HRESULT)
+		if metadata, present := result.SourceSampleMetadata(); present {
+			encoded.QualityRaw = uint32(metadata.QualityRaw)
+			encoded.QualityPresent = true
+			encoded.TimestampPresent = metadata.TimestampPresent
+			if metadata.TimestampPresent {
+				encoded.TimestampUnixSeconds = metadata.Timestamp.Unix()
+				encoded.TimestampNanos = int32(metadata.Timestamp.Nanosecond())
+			}
+		}
 	}
 	if result.Value == nil {
 		if result.ErrorCode == "" && (!result.HRESULTPresent || result.HRESULT.Succeeded()) {
@@ -430,13 +439,6 @@ func encodeReadResult(result opcda.ReadResult) (*opcdav1.DAReadResult, error) {
 	}
 	if result.ErrorCode != "" || !result.HRESULTPresent || result.HRESULT.Failed() || result.VarType == nil || result.Value.ItemID != result.ItemID || result.Value.VarType != *result.VarType || result.Value.HRESULT != result.HRESULT {
 		return nil, internalResultMismatch("runtime returned an inconsistent Read value")
-	}
-	encoded.QualityRaw = uint32(result.Value.QualityRaw)
-	encoded.QualityPresent = true
-	encoded.TimestampPresent = result.Value.TimestampPresent
-	if result.Value.TimestampPresent {
-		encoded.TimestampUnixSeconds = result.Value.Timestamp.Unix()
-		encoded.TimestampNanos = int32(result.Value.Timestamp.Nanosecond())
 	}
 	scalar, array, err := encodeDAValue(result.Value.VarType, result.Value.Value)
 	if err != nil {

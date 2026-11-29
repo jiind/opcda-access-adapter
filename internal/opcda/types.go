@@ -38,6 +38,13 @@ type ReadRequest struct {
 	Source DADataSource
 }
 
+// DASampleMetadata is the Quality and source time of an item sample.
+type DASampleMetadata struct {
+	QualityRaw       uint16
+	Timestamp        time.Time
+	TimestampPresent bool
+}
+
 type ReadResult struct {
 	ItemID         DAItemID
 	Value          *DAValue
@@ -47,6 +54,24 @@ type ReadResult struct {
 	HRESULT        HRESULT
 	HRESULTPresent bool
 	ErrorCode      string
+	// UndecodedSample is set when DA returned a sample but decoding its value failed.
+	UndecodedSample *DASampleMetadata
+}
+
+// SourceSampleMetadata returns available metadata independently of the value.
+func (result ReadResult) SourceSampleMetadata() (DASampleMetadata, bool) {
+	if result.HRESULTPresent && result.HRESULT.Failed() {
+		return DASampleMetadata{}, false
+	}
+	if value := result.Value; value != nil {
+		return DASampleMetadata{
+			QualityRaw: value.QualityRaw, Timestamp: value.Timestamp, TimestampPresent: value.TimestampPresent,
+		}, true
+	}
+	if result.UndecodedSample != nil {
+		return *result.UndecodedSample, true
+	}
+	return DASampleMetadata{}, false
 }
 
 type BrowseFilter string

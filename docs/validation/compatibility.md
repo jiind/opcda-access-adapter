@@ -37,6 +37,7 @@
 | OPC UA BrowseName before source discovery | [Direct BrowseName result](#opc-ua-browsename-before-source-discovery) |
 | OPC UA vendor property BrowseName uniqueness and bounds | [Vendor property name result](#opc-ua-vendor-property-browsenames) |
 | OPC UA configured source folder BrowseName | [Configured name result](#opc-ua-configured-source-folder-browsename) |
+| OPC UA BrowseNames reported by DA discovery | [DA BrowseName result](#opc-ua-browsenames-from-da-discovery) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -54,8 +55,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #298 head `00cfa6d1b9eb42a512c716edbdbfef2e1f30374c`, checked out as PR merge `8f9fe6c`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, analog property BrowseName checks and deadband, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46214861863/job/141196526728), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46214861863/job/141196526508) |
-| PR #298 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46214861862) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #299 head `359e1d6de074f93ca4b57dfd1c649b564da4e2c3`, checked out as PR merge `d0fa140`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, analog property BrowseName checks and deadband, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46215316422/job/141197976443), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46215316422/job/141197976215) |
+| PR #299 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46215316326) |
 
 ### Graybox on the Windows laptop
 
@@ -1071,6 +1072,23 @@ returned the DA hierarchy.
 
 Five Go tests covering source folder naming and NodeIDs passed 100
 race-detector repetitions, including both Unicode control sets.
+
+### OPC UA BrowseNames from DA discovery
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+browsed a scripted DA source with control characters in a branch name
+and item names of 512 and 513 Unicode characters. The earlier revision
+emitted the raw control characters and the oversized BrowseName. In three
+comparisons the corrected revision qualified the encoded branch and long
+item names in the local server namespace. The branch whose literal DA name
+matched the escaped text remained distinct in the source namespace.
+The client followed both branches by the same NodeIDs, read all of the
+fixture items, and compared Browse with Read for both name attributes.
+DisplayName and the legal DA BrowseNames matched the source text.
+
+Three Go tests passed 100 race-detector repetitions. The new regression
+also checked the exact path and ItemID received by the DA runtime.
+[OPC UA Part 3 §8.3](https://reference.opcfoundation.org/specs/OPC-10000-3/8.3)
 
 ### OPC UA subscription result
 

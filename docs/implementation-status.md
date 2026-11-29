@@ -310,6 +310,11 @@ A supplied DA description is the DisplayName, and property Read uses the
 same DA owner and PropertyID.
 [Vendor property name result](validation/compatibility.md#opc-ua-vendor-property-browsenames)
 
+DA branch and item names outside the OPC UA QualifiedName bounds use an
+encoded BrowseName in the local server namespace. The display name, DA
+Browse path, and ItemID use the exact source text.
+[DA BrowseName result](validation/compatibility.md#opc-ua-browsenames-from-da-discovery)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

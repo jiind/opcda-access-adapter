@@ -122,7 +122,8 @@ are:
 
 - the exact DA ItemID is the item identity, used directly as the NodeId where
   possible;
-- BrowseName and DisplayName use the names DA Browse supplies;
+- DisplayName uses the exact name DA Browse supplies. BrowseName uses that
+  text when it fits a QualifiedName;
 - the adapter keeps its namespace URI stable and never treats a namespace index
   such as `ns=2` as persistent identity;
 - names are never tidied — no case changes, no replacing `.` or spaces with `_`.
@@ -137,9 +138,18 @@ exact ItemID and the access rights of the current DA connection.
 Before Browse supplies a name, an item uses its exact ItemID as DisplayName.
 Its initial BrowseName uses the ItemID when it fits the QualifiedName bounds.
 An escaped ItemID or a stable digest keeps the initial BrowseName within 512
-characters and free of control characters. Browse installs the DA name on
-the same variable.
+characters and free of control characters. Browse supplies the source name
+for the same variable.
 [OPC UA Part 3 §8.3](https://reference.opcfoundation.org/specs/OPC-10000-3/8.3)
+
+A DA branch or item name outside the QualifiedName bounds is percent-escaped
+for BrowseName. When the escape still exceeds 512 characters, BrowseName uses
+a `#` followed by a stable SHA-256 digest of the DA name. These names use the
+local server's application namespace, which keeps them distinct from literal
+DA names with the same text in the source namespace. DA Browse uses the
+exact path segments and DisplayName carries the exact source name.
+[OPC UA Part 3 §5.2.4](https://reference.opcfoundation.org/specs/OPC-10000-3/5.2.4)
+· [OPC UA Part 5 §8.3.2](https://reference.opcfoundation.org/specs/OPC-10000-5/8.3.2)
 
 Short unnamed branches with a single printable path segment use
 `branch:<name>`. Other branches use `branch-path:` with individually escaped
@@ -307,7 +317,8 @@ Design §35.2 governs this, and the mapping implements it literally:
 - **A branch retains its exact DA ItemID when the source supplies one.**
   Browse navigates the reported path segments. A branch without an ItemID
   uses those segments for its identity.
-- **BrowseName and DisplayName are what DA Browse returned**, unmodified.
+- **DisplayName and DA path segments carry the exact source text.**
+  BrowseName uses that text whenever it fits the QualifiedName bounds.
 - The namespace **URI** is the durable name; the index is not treated as
   identity. OPC 10000-5 8.3.2 reserves the first two entries of the namespace
   table — "index 0 is reserved for the OPC UA namespace, and index 1 is reserved

@@ -198,8 +198,12 @@ func TestItemNodesCarryTheExactItemID(t *testing.T) {
 		if string(node.ItemID) != value {
 			t.Fatalf("ItemID = %q, want %q", node.ItemID, value)
 		}
-		if node.BrowseName.Name != value {
-			t.Fatalf("browse name = %q, want the source name unchanged", node.BrowseName.Name)
+		name := QualifiedName{Namespace: AdapterNamespaceIndex, Name: value}
+		if value == "tab\tinside" {
+			name = QualifiedName{Namespace: 1, Name: "tab%09inside"}
+		}
+		if node.BrowseName != name || node.DisplayName.Text != value {
+			t.Fatal("the item did not publish its expected BrowseName and exact DisplayName")
 		}
 		resolved, ok := space.VariableItemID(node.ID)
 		if !ok || string(resolved) != value {

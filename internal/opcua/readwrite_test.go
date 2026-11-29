@@ -1004,7 +1004,7 @@ func TestAccessRightsSurviveBrowseAndRefreshAfterReconnect(t *testing.T) {
 	runtime.connectionGeneration++
 	runtime.readResults = []opcda.ReadResult{goodRead}
 	read(StatusGood)
-	space.LearnFromRead(node, nil, &writeOnly, runtime.connectionGeneration-1)
+	space.LearnFromRead(node, opcda.ReadResult{AccessRights: &writeOnly}, runtime.connectionGeneration-1)
 	assertAccess(AccessLevelCurrentRead)
 }
 
@@ -1049,7 +1049,7 @@ func TestWriteAsksTheSourceWhenTheTypeIsUnknown(t *testing.T) {
 
 	// Once the type is known it is enforced locally again.
 	canonical := opcda.VTR4
-	space.LearnFromRead(ItemNodeID("Test/Float"), &canonical, nil, 0)
+	space.LearnFromRead(ItemNodeID("Test/Float"), opcda.ReadResult{CanonicalType: &canonical}, 0)
 	response, err = service.Write(context.Background(), WriteRequest{
 		Header: RequestHeader{AdditionalHeader: NullExtensionObject()},
 		NodesToWrite: []WriteValue{{

@@ -97,7 +97,7 @@ func TestLongItemReadAndBrowseShareOneBoundedNode(t *testing.T) {
 		t.Error("property discovery did not use the published item identity")
 	}
 
-	space.LearnFromRead(known.ID, nil, &opcda.DAAccessRights{Write: true}, runtime.connectionGeneration)
+	space.LearnFromRead(known.ID, opcda.ReadResult{AccessRights: &opcda.DAAccessRights{Write: true}}, runtime.connectionGeneration)
 	denied, err := service.Read(ctx, readRequestFor(readValue(known.ID)), channelEpoch)
 	if err != nil || len(denied.Results) != 1 || denied.Results[0].Status != StatusBadNotReadable {
 		t.Fatalf("the item did not use the current connection's DA access rights: %v", err)

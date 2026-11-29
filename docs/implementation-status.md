@@ -156,6 +156,12 @@ registration. The current request returns its original result. A later
 explicit request can register that ItemID again, using the freed slot.
 [Handle revalidation results](validation/compatibility.md#invalid-cached-item-handles)
 
+OPC UA uses the ordered DA registration result to refresh an item's canonical
+type and access rights, including after re-registration on the same connection.
+Read and Write carry the registration metadata. A delayed sample from an older
+DA group leaves the latest registration in effect.
+[Access refresh tests](validation/compatibility.md#opc-ua-access-rights-after-da-re-registration)
+
 AddItems, Read, and Write pin their request buffers and COM output
 addresses during the call. The Windows regression grows the Go stack
 before the test callback reads the buffers and returns the results.

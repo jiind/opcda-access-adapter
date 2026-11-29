@@ -300,11 +300,12 @@ func dataCallbackOnDataChange(
 		canonicalType := registration.CanonicalType
 		rights := registration.AccessRights
 		entry := ReadResult{
-			ItemID:         registration.ItemID,
-			CanonicalType:  &canonicalType,
-			AccessRights:   &rights,
-			HRESULT:        itemHR,
-			HRESULTPresent: true,
+			ItemID:              registration.ItemID,
+			CanonicalType:       &canonicalType,
+			AccessRights:        &rights,
+			HRESULT:             itemHR,
+			HRESULTPresent:      true,
+			RegistrationVersion: registration.version(),
 		}
 		if itemHR.Succeeded() {
 			entry.decodeSample(&variants[index], qualityCodes[index], stamps[index], subscription.arrayLimits)
@@ -409,7 +410,7 @@ func addSubscriptionGroup(server *iopcServer, name string, updateRate time.Durat
 
 // addActiveItems registers the subscription's items as active. Per-item source
 // failures are preserved and never fail the whole subscription.
-func addActiveItems(items *iopcItemMgt, itemIDs []DAItemID, generation uint64) ([]uint32, []registrationAttempt, error) {
+func (session *daThreadSession) addActiveItems(items *iopcItemMgt, itemIDs []DAItemID) ([]uint32, []registrationAttempt, error) {
 	definitions := make([]opcItemDef, len(itemIDs))
 	wideItemIDs := make([][]uint16, len(itemIDs))
 	clientHandles := make([]uint32, len(itemIDs))
@@ -451,18 +452,7 @@ func addActiveItems(items *iopcItemMgt, itemIDs []DAItemID, generation uint64) (
 		if itemHR.Failed() {
 			continue
 		}
-		rights := DAAccessRights{
-			Raw:   addResults[index].AccessRights,
-			Read:  addResults[index].AccessRights&opcAccessRightRead != 0,
-			Write: addResults[index].AccessRights&opcAccessRightWrite != 0,
-		}
-		attempts[index].registration = itemRegistration{
-			ItemID:        itemID,
-			ServerHandle:  addResults[index].ServerHandle,
-			CanonicalType: DAVarType(addResults[index].CanonicalDataType),
-			AccessRights:  rights,
-			Generation:    generation,
-		}
+		attempts[index].registration = session.newItemRegistration(itemID, &addResults[index])
 		attempts[index].ok = true
 	}
 	return clientHandles, attempts, nil
@@ -596,7 +586,7 @@ func (session *daThreadSession) createSubscription(id SubscriptionID, request Su
 		arrayLimits:       limits,
 	}
 
-	clientHandles, attempts, err := addActiveItems(itemMgt, request.Items, session.generation)
+	clientHandles, attempts, err := session.addActiveItems(itemMgt, request.Items)
 	if err != nil {
 		subscription.releaseCOM(session.server)
 		return nil, err
@@ -620,6 +610,7 @@ func (session *daThreadSession) createSubscription(id SubscriptionID, request Su
 		statuses[index].Active = true
 		statuses[index].CanonicalType = &canonicalType
 		statuses[index].AccessRights = &rights
+		statuses[index].RegistrationVersion = attempt.registration.version()
 		subscription.registrations[clientHandles[index]] = attempt.registration
 		activeItems++
 	}

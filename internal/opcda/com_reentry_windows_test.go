@@ -112,13 +112,14 @@ func TestSubscriptionGroupArgumentsSurviveCOMReentry(t *testing.T) {
 			if err != nil || handle != 11 || rate != 250 || items != group {
 				t.Fatalf("AddGroup = %d, %d, %p, %v", handle, rate, items, err)
 			}
-			handles, attempts, err := addActiveItems(items, []DAItemID{itemID}, 3)
+			session := &daThreadSession{generation: 3}
+			handles, attempts, err := session.addActiveItems(items, []DAItemID{itemID})
 			if err != nil || !slices.Equal(handles, []uint32{1}) || len(attempts) != 1 {
 				t.Fatalf("AddItems = %v, %v, %v", handles, attempts, err)
 			}
 			attempt := attempts[0]
 			want := itemRegistration{
-				ItemID: itemID, ServerHandle: 101, CanonicalType: VTR4, Generation: 3,
+				ItemID: itemID, ServerHandle: 101, CanonicalType: VTR4, Generation: 3, Sequence: 1,
 				AccessRights: DAAccessRights{Raw: 3, Read: true, Write: true},
 			}
 			if !attempt.ok || !attempt.hresultSet || attempt.hresult != SOK || attempt.registration != want {

@@ -1208,7 +1208,7 @@ func (s *SubscriptionService) registerMonitoredItems(ctx context.Context, subscr
 		registration := byItemID[item.itemID]
 		status := statusForDARegistration(registration)
 		if status == StatusGood || status == StatusBadNotReadable {
-			s.space.confirmDirectItem(nodes[index], registration.CanonicalType, registration.AccessRights, info.ConnectionGeneration, s.limits.MaxNodes)
+			s.space.observeItemRegistration(nodes[index], registration.CanonicalType, registration.AccessRights, info.ConnectionGeneration, registration.RegistrationVersion, s.limits.MaxNodes)
 		}
 		switch status {
 		case StatusBadNotReadable:
@@ -1901,7 +1901,7 @@ func (s *SubscriptionService) collect(ctx context.Context, subscription *uaSubsc
 			}
 			// A notification carries the same DA metadata an AddItems result does,
 			// so it teaches the address space what Browse could not.
-			s.space.LearnFromRead(item.nodeID, value.CanonicalType, value.AccessRights, connectionGeneration)
+			s.space.LearnFromRead(item.nodeID, opcda.ReadResult(value), connectionGeneration)
 			notification := dataValueForSubscription(value, item.timestamps, now)
 			// Preserve the bit when this sample replaces one the client has not received.
 			generation := s.space.SemanticGeneration(item.itemID)

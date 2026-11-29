@@ -43,6 +43,7 @@ type daThreadSession struct {
 	subscriptions            map[SubscriptionID]*daSubscription
 	nextGroupClientHandle    uint32
 	nextSubscriptionSequence uint64
+	nextRegistrationSequence uint64
 	lastGeneration           uint64
 	reconnectAttempt         uint32
 	reconnectAt              time.Time

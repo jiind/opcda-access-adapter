@@ -45,6 +45,13 @@ type DASampleMetadata struct {
 	TimestampPresent bool
 }
 
+// ItemRegistrationVersion orders the metadata returned by successful AddItems
+// calls on the DA thread. A zero sequence means no version was supplied.
+type ItemRegistrationVersion struct {
+	ConnectionGeneration uint64
+	Sequence             uint64
+}
+
 type ReadResult struct {
 	ItemID         DAItemID
 	Value          *DAValue
@@ -54,6 +61,8 @@ type ReadResult struct {
 	HRESULT        HRESULT
 	HRESULTPresent bool
 	ErrorCode      string
+
+	RegistrationVersion ItemRegistrationVersion
 	// UndecodedSample is set when DA returned a sample but decoding its value failed.
 	UndecodedSample *DASampleMetadata
 }
@@ -121,4 +130,9 @@ type WriteResult struct {
 	HRESULT        HRESULT
 	HRESULTPresent bool
 	ErrorCode      string
+
+	// A version identifies the registration that supplied these fields.
+	CanonicalType       DAVarType
+	AccessRights        DAAccessRights
+	RegistrationVersion ItemRegistrationVersion
 }

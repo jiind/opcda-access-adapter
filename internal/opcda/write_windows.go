@@ -45,7 +45,11 @@ func (session *daThreadSession) writeValues(ctx context.Context, items []WriteIt
 		if !registered[offset] {
 			continue
 		}
-		if registrations[offset].CanonicalType != items[index].VarType {
+		registration := registrations[offset]
+		results[index].CanonicalType = registration.CanonicalType
+		results[index].AccessRights = registration.AccessRights
+		results[index].RegistrationVersion = registration.version()
+		if registration.CanonicalType != items[index].VarType {
 			results[index].ErrorCode = string(CodeTypeMismatch)
 			continue
 		}
@@ -56,7 +60,7 @@ func (session *daThreadSession) writeValues(ctx context.Context, items []WriteIt
 			}
 			return nil, encodeErr
 		}
-		handles = append(handles, registrations[offset].ServerHandle)
+		handles = append(handles, registration.ServerHandle)
 		positions = append(positions, index)
 		values = append(values, encoded)
 	}

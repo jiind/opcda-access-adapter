@@ -409,11 +409,12 @@ so a source lacking one is stating a capability rather than failing.
 
 ### The address space learns
 
-`AddItems` supplies the canonical type and access rights during Read setup
-and monitored item registration. Subscription notifications also carry these
-fields. The node keeps the latest canonical VARTYPE the source reported and
-learns access rights when first available. If Browse omits the VARTYPE, the
-node keeps the type already learned for the same ItemID.
+`AddItems` supplies the canonical type and access rights during Read and Write
+setup and monitored item registration. Subscription notifications also carry
+these fields. The node uses the most recent DA registration for the ItemID,
+including a replacement on the same connection. The registration order and
+connection generation keep earlier Reads, notifications, and Browse results
+from replacing it.
 
 Re-browsing a branch replaces its forward references, so the space reflects the
 source instead of accumulating nodes the source no longer has, while the

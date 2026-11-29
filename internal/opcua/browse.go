@@ -597,7 +597,7 @@ func (s *BrowseService) ensurePopulated(ctx context.Context, id NodeID, now time
 		return nil
 	}
 	if id.Equal(s.space.SourceFolderID()) {
-		return s.populator.EnsureBranch(ctx, nil, now)
+		return s.populator.ensureBranch(ctx, nil, id, now)
 	}
 	// Browsing a source variable is a client asking what it has, and OPC
 	// 10000-8 Table A.1 properties are part of that answer. They are discovered
@@ -610,7 +610,7 @@ func (s *BrowseService) ensurePopulated(ctx context.Context, id NodeID, now time
 	if !ok {
 		return nil
 	}
-	return s.populator.EnsureBranch(ctx, path, now)
+	return s.populator.ensureBranch(ctx, path, id, now)
 }
 
 // statusForPopulationError keeps a CodecError's own status and maps a DA
@@ -663,6 +663,12 @@ func (s *BrowseService) browseNode(description BrowseDescription) BrowseResult {
 		if description.NodeClassMask != 0 &&
 			description.NodeClassMask&uint32(reference.NodeClass) == 0 {
 			continue
+		}
+		if description.ResultMask&ResultMaskTypeDefinition != 0 &&
+			(reference.NodeClass == NodeClassObject || reference.NodeClass == NodeClassVariable) {
+			if target, ok := s.space.Node(reference.TargetID.NodeID); ok {
+				reference.TypeDefinition = ExpandedNodeID{NodeID: target.TypeDefinition}
+			}
 		}
 		matched = append(matched, applyResultMask(reference, description.ResultMask))
 	}

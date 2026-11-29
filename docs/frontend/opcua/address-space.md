@@ -552,6 +552,13 @@ because a DA address space can change while the server runs. A **failed browse
 is not recorded as done**, so the next caller retries rather than treating an
 empty branch as authoritative.
 
+The cache uses the exact UA NodeID and DA connection generation. When a parent
+refresh finds the same child, it retains the child's discovered descendants
+and applicable item properties from that connection. A branch whose DA ItemID
+changes has a new NodeID and receives its own Browse result. Reference
+descriptions carry the current type definition of the local target node.
+[OPC UA Part 4, ReferenceDescription](https://reference.opcfoundation.org/specs/OPC-10000-4/7.29)
+
 Concurrent clients asking for the same branch **share one DA call**. A DA Browse
 is serialized on the runtime's owning thread, so several identical calls would
 queue behind each other for no benefit.
@@ -570,4 +577,9 @@ DA item rights learned from registration apply within that connection generation
 A Browse refresh retains those rights when it supplies no replacement. After a
 reconnect, Read, Write, and explicit monitor creation consult the current DA
 connection for rights it has yet to report.
+
+Results from a Browse or property discovery that observes a generation change
+are discarded. Read and new MonitoredItems use a discovered scan rate only in
+the connection that supplied it. A percent deadband requires an `EURange`
+discovered in the current connection.
 

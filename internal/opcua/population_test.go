@@ -29,7 +29,7 @@ func newBrowsingRuntime() *browsingRuntime {
 func (r *browsingRuntime) setEntries(path []string, entries []opcda.BrowseEntry) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.entries[pathKey(path)] = entries
+	r.entries[branchPathKey(path)] = entries
 }
 
 func (r *browsingRuntime) Browse(ctx context.Context, request opcda.BrowseRequest) (opcda.BrowseResult, error) {
@@ -47,7 +47,7 @@ func (r *browsingRuntime) Browse(ctx context.Context, request opcda.BrowseReques
 	if r.err != nil {
 		return opcda.BrowseResult{}, r.err
 	}
-	return opcda.BrowseResult{Path: request.Path, Entries: r.entries[pathKey(request.Path)]}, nil
+	return opcda.BrowseResult{Path: request.Path, Entries: r.entries[branchPathKey(request.Path)]}, nil
 }
 
 func (r *browsingRuntime) browsedPaths() [][]string {

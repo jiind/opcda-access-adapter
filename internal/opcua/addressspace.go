@@ -362,9 +362,11 @@ func NewAddressSpace(config AddressSpaceConfig) (*AddressSpace, error) {
 		return nil, err
 	}
 	sourceFolder := StringNodeID(AdapterNamespaceIndex, config.SourceFolderName)
-	if strings.HasPrefix(config.SourceFolderName, branchNodePrefix) ||
+	if !stringNodeIdentifierInBounds(config.SourceFolderName) ||
+		strings.HasPrefix(config.SourceFolderName, branchNodePrefix) ||
 		strings.HasPrefix(config.SourceFolderName, branchPathNodePrefix) ||
 		strings.HasPrefix(config.SourceFolderName, itemNodePrefix) ||
+		strings.HasPrefix(config.SourceFolderName, escapedItemNodePrefix) ||
 		strings.HasPrefix(config.SourceFolderName, propertyNodePrefix) ||
 		strings.HasPrefix(config.SourceFolderName, otherPropertyNodePrefix) {
 		// DA nodes use string identifiers in this namespace. A numeric folder
@@ -575,6 +577,12 @@ func (s *AddressSpace) Node(id NodeID) (*Node, bool) {
 	if node, ok := s.nodes[nodeKey(id)]; ok {
 		return node, true
 	}
+	if strings.HasPrefix(id.StringID, itemNodePrefix) {
+		if itemID, ok := ItemIDForNode(id); ok {
+			node, exists := s.nodes[nodeKey(publishedItemNodeID(itemID))]
+			return node, exists
+		}
+	}
 	if canonical, ok := legacyPropertyAlias(id); ok {
 		node, exists := s.nodes[nodeKey(canonical)]
 		return node, exists
@@ -602,35 +610,6 @@ func (s *AddressSpace) VariableItemID(id NodeID) (opcda.DAItemID, bool) {
 	return node.ItemID, true
 }
 
-// itemNodePrefix marks a node identifier as naming a DA item, so an item and a
-// branch can never collide.
-const itemNodePrefix = "item:"
-
-// ItemNodeID is the node identifier for a DA item. The exact ItemID is carried
-// unchanged, with no trimming, case conversion, or delimiter normalisation.
-func ItemNodeID(itemID opcda.DAItemID) NodeID {
-	return StringNodeID(AdapterNamespaceIndex, itemNodePrefix+string(itemID))
-}
-
-// ItemIDForNode recovers the exact DA ItemID a node identifier names.
-//
-// A node identifier is self-describing: it carries the ItemID verbatim, so an
-// item can be addressed without having been browsed. That matters because a DA
-// server need not implement Browse at all — the interface is optional in DA
-// 2.05a — and a client of such a source knows its ItemIDs from elsewhere. The
-// source remains the authority on whether the item exists and answers
-// OPC_E_UNKNOWNITEMID if it does not, which Part 8 Table A.4 maps to exactly
-// the Bad_NodeIdUnknown a client would expect.
-func ItemIDForNode(id NodeID) (opcda.DAItemID, bool) {
-	if id.Namespace != AdapterNamespaceIndex || id.Type != NodeIDTypeString {
-		return "", false
-	}
-	if len(id.StringID) <= len(itemNodePrefix) || id.StringID[:len(itemNodePrefix)] != itemNodePrefix {
-		return "", false
-	}
-	return opcda.DAItemID(id.StringID[len(itemNodePrefix):]), true
-}
-
 // ResolveVariable returns the node for a variable, creating an unbrowsed one
 // when the identifier names a DA item the address space has not seen.
 //
@@ -649,6 +628,7 @@ func (s *AddressSpace) ResolveVariable(id NodeID, maxNodes int) (*Node, bool) {
 	if !ok {
 		return nil, false
 	}
+	id = publishedItemNodeID(itemID)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -850,7 +830,7 @@ func browseEntryID(path []string, entry opcda.BrowseEntry) (NodeID, error) {
 		if entry.ItemID == nil {
 			return NodeID{}, fmt.Errorf("a browse item carried no ItemID")
 		}
-		return ItemNodeID(*entry.ItemID), nil
+		return publishedItemNodeID(*entry.ItemID), nil
 	default:
 		return NodeID{}, fmt.Errorf("browse entry kind %q is not known", entry.Kind)
 	}
@@ -944,10 +924,9 @@ func accessLevelFor(rights *opcda.DAAccessRights) (byte, bool) {
 // accessLevelAtGeneration uses DA item rights only for the connection that
 // reported them. Standard nodes and property nodes have their own access level.
 func (node *Node) accessLevelAtGeneration(connectionGeneration uint64) (byte, bool) {
-	if node.accessGeneration != connectionGeneration {
-		if _, isDAItem := ItemIDForNode(node.ID); isDAItem {
-			return accessLevelFor(nil)
-		}
+	if node.accessGeneration != connectionGeneration && node.Class == NodeClassVariable &&
+		node.ItemID != "" && !node.IsItemPropertyNode() {
+		return accessLevelFor(nil)
 	}
 	return node.AccessLevel, node.AccessRightsKnown
 }

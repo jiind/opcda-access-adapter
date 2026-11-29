@@ -3,7 +3,10 @@ package opcua
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // NodeId, ExpandedNodeId, QualifiedName, LocalizedText, DiagnosticInfo, and
@@ -53,10 +56,17 @@ func NumericNodeID(namespace uint16, identifier uint32) NodeID {
 	return NodeID{Namespace: namespace, Type: NodeIDTypeNumeric, Numeric: identifier}
 }
 
-// StringNodeID builds a string node identifier. The DA frontend uses this form
-// so an exact DA ItemID can be carried without reshaping it.
+// StringNodeID builds a string node identifier.
 func StringNodeID(namespace uint16, identifier string) NodeID {
 	return NodeID{Namespace: namespace, Type: NodeIDTypeString, StringID: identifier}
+}
+
+const maxStringNodeIDCharacters = 4096
+
+// OPC 10000-3 §8.2.4 bounds published string identifiers.
+func stringNodeIdentifierInBounds(identifier string) bool {
+	return utf8.ValidString(identifier) && utf8.RuneCountInString(identifier) <= maxStringNodeIDCharacters &&
+		!strings.ContainsFunc(identifier, unicode.IsControl)
 }
 
 // IsNull reports the null NodeId, which OPC 10000-6 5.2.2.15 writes as i=0.

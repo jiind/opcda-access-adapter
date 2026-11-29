@@ -396,7 +396,7 @@ type itemPropertyFacts struct {
 func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []opcda.AvailableProperty, facts itemPropertyFacts, maxNodes int, generation uint64) (*opcda.DAVarType, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := nodeKey(ItemNodeID(itemID))
+	key := nodeKey(publishedItemNodeID(itemID))
 	previous, ok := s.nodes[key]
 	if !ok || previous.Class != NodeClassVariable || previous.ItemID != itemID {
 		return nil, uacpError(StatusBadNodeIdUnknown, "no DA item node for %q", itemID)
@@ -813,7 +813,7 @@ func (s *AddressSpace) NoteSemanticProperty(itemID opcda.DAItemID, browseName st
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	item, ok := s.nodes[nodeKey(ItemNodeID(itemID))]
+	item, ok := s.nodes[nodeKey(publishedItemNodeID(itemID))]
 	if !ok {
 		return false
 	}
@@ -834,7 +834,7 @@ func (s *AddressSpace) NoteSemanticProperty(itemID opcda.DAItemID, browseName st
 func (s *AddressSpace) SemanticGeneration(itemID opcda.DAItemID) uint64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	item, ok := s.nodes[nodeKey(ItemNodeID(itemID))]
+	item, ok := s.nodes[nodeKey(publishedItemNodeID(itemID))]
 	if !ok {
 		return 0
 	}

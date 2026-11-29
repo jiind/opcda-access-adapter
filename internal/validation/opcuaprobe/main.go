@@ -1724,6 +1724,9 @@ func (c *client) validateAddressSpaceStructure(token opcua.ChannelSecurityToken,
 					}
 					next = append(next, reference.NodeID.NodeID)
 				case opcua.NodeClassVariable:
+					if !nodeIDWithinStringBounds(reference.NodeID.NodeID) {
+						return fmt.Errorf("a DA variable returned a string NodeID outside the UA identifier bounds")
+					}
 					// A.3.1.2: a DA leaf is referenced with HasComponent, and
 					// A.3.1.3 gives it one of the DataItem types. A property is
 					// a Variable too, and is told apart by its reference type.

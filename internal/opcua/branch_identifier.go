@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/jiind/opcda-access-adapter/internal/opcda"
 )
@@ -17,7 +15,6 @@ const (
 	branchPathNodePrefix      = "branch-path:"
 	legacyBranchPathSeparator = "\x1f"
 	legacyBranchItemSeparator = "\x1e"
-	maxStringNodeIDCharacters = 4096
 )
 
 // branchPathKey escapes each segment independently, so a DA name containing
@@ -42,8 +39,7 @@ func BranchNodeID(path []string, itemID *opcda.DAItemID) NodeID {
 	named := itemID != nil && *itemID != ""
 	if len(path) == 1 && !named {
 		identifier := branchNodePrefix + path[0]
-		if utf8.ValidString(identifier) && utf8.RuneCountInString(identifier) <= maxStringNodeIDCharacters &&
-			!strings.ContainsFunc(identifier, unicode.IsControl) {
+		if stringNodeIdentifierInBounds(identifier) {
 			return StringNodeID(AdapterNamespaceIndex, identifier)
 		}
 	}

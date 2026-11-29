@@ -276,6 +276,11 @@ a disconnected session. A confirmed absence of `IOPCItemProperties` returns
 `PROPERTIES_UNSUPPORTED`.
 [Property availability checks](validation/compatibility.md#da-property-calls-during-disconnect)
 
+The OPC UA source folder uses a numeric NodeID when its configured name
+starts with a DA node identifier prefix. Its configured BrowseName and
+the source's item, branch, and property NodeIDs remain independently usable.
+[Source folder result](validation/compatibility.md#opc-ua-source-folder-identity)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

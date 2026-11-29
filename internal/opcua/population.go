@@ -222,9 +222,7 @@ func PathForNode(id NodeID) ([]string, bool) {
 	if id.Namespace != AdapterNamespaceIndex || id.Type != NodeIDTypeString {
 		return nil, false
 	}
-	const branchPrefix = "branch:"
-	if len(id.StringID) >= len(branchPrefix) && id.StringID[:len(branchPrefix)] == branchPrefix {
-		encoded := id.StringID[len(branchPrefix):]
+	if encoded, found := strings.CutPrefix(id.StringID, branchNodePrefix); found {
 		// A branch identifier may carry the ItemID the source gave it after
 		// the path. The path is what navigates, so the ItemID is trimmed here.
 		if cut := strings.Index(encoded, branchItemIDSeparator); cut >= 0 {

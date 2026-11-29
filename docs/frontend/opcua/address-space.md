@@ -210,11 +210,18 @@ the answer that tells a client least.
 
 ## The address space
 
-`internal/opcua/addressspace.go` maps the DA source onto UA nodes. The standard
-nodes — Root, Objects, Types, the folder that holds the source, and the `Server`
-object — use the identifiers from the OPC Foundation NodeIds table, and the
-attribute and `AccessLevel` values come from the AttributeIds table and OPC
-10000-3.
+`internal/opcua/addressspace.go` maps the DA source onto UA nodes. Standard
+nodes including Root, Objects, Types, and Server use the identifiers from the
+OPC Foundation NodeIds table. The attribute and `AccessLevel` values come
+from the AttributeIds table and OPC 10000-3.
+
+### Source folder identity
+
+The source folder uses the configured name for its BrowseName and DisplayName
+in the adapter namespace. Ordinary names also provide the folder's string
+NodeID. Names beginning with `branch:`, `item:`, `property:`, or `daproperty:`
+use numeric NodeID `1` in the adapter namespace, leaving the generated string
+identifiers available for the DA nodes.
 
 ### The standard Server object
 

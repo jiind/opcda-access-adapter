@@ -371,11 +371,20 @@ func NewAddressSpace(config AddressSpaceConfig) (*AddressSpace, error) {
 	if err := config.validate(); err != nil {
 		return nil, err
 	}
+	sourceFolder := StringNodeID(AdapterNamespaceIndex, config.SourceFolderName)
+	if strings.HasPrefix(config.SourceFolderName, branchNodePrefix) ||
+		strings.HasPrefix(config.SourceFolderName, itemNodePrefix) ||
+		strings.HasPrefix(config.SourceFolderName, propertyNodePrefix) ||
+		strings.HasPrefix(config.SourceFolderName, otherPropertyNodePrefix) {
+		// DA nodes use string identifiers in this namespace. A numeric folder
+		// identifier leaves those strings available to the source.
+		sourceFolder = NumericNodeID(AdapterNamespaceIndex, 1)
+	}
 	space := &AddressSpace{
 		config:       config,
 		nodes:        make(map[string]*Node),
 		branches:     make(map[string]*browseBranch),
-		sourceFolder: StringNodeID(AdapterNamespaceIndex, config.SourceFolderName),
+		sourceFolder: sourceFolder,
 		binaryLimits: DefaultBinaryLimits(),
 		// The start time is when the address space was built, which is when
 		// this server began answering.
@@ -585,6 +594,8 @@ func (s *AddressSpace) VariableItemID(id NodeID) (opcda.DAItemID, bool) {
 	return node.ItemID, true
 }
 
+const branchNodePrefix = "branch:"
+
 // branchItemIDSeparator ends a branch identifier's navigation path and begins
 // the ItemID the source gave it. Neither a browse name nor an ItemID can
 // contain it.
@@ -609,7 +620,7 @@ func BranchNodeID(path []string, itemID *opcda.DAItemID) NodeID {
 	if len(path) == 0 {
 		return NodeID{}
 	}
-	encoded := "branch:"
+	encoded := branchNodePrefix
 	for index, segment := range path {
 		if index > 0 {
 			encoded += "\x1f"
@@ -628,7 +639,7 @@ func BranchItemIDForNode(id NodeID) (opcda.DAItemID, bool) {
 	if id.Namespace != AdapterNamespaceIndex || id.Type != NodeIDTypeString {
 		return "", false
 	}
-	rest, found := strings.CutPrefix(id.StringID, "branch:")
+	rest, found := strings.CutPrefix(id.StringID, branchNodePrefix)
 	if !found {
 		return "", false
 	}

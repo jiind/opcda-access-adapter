@@ -1646,16 +1646,16 @@ func (s *SubscriptionService) Publish(ctx context.Context, sessionToken string, 
 	return s.publishInOrder(ctx, sessionToken, request, now, nil)
 }
 
-func (s *SubscriptionService) publishInOrder(ctx context.Context, sessionToken string, request PublishRequest, now time.Time, turn <-chan struct{}) (PublishResponse, error) {
+func (s *SubscriptionService) publishInOrder(ctx context.Context, sessionToken string, request PublishRequest, now time.Time, pending *queuedPublish) (PublishResponse, error) {
 	acknowledgements, err := s.acknowledge(sessionToken, request, now)
 	if err != nil {
 		return PublishResponse{}, err
 	}
-	if turn != nil {
+	if pending != nil {
 		select {
 		case <-ctx.Done():
 			return PublishResponse{}, ctx.Err()
-		case <-turn:
+		case <-pending.turn:
 		}
 	}
 
@@ -1666,7 +1666,7 @@ func (s *SubscriptionService) publishInOrder(ctx context.Context, sessionToken s
 	defer ticker.Stop()
 
 	for {
-		response, ready, err := s.tryPublish(ctx, sessionToken, request, acknowledgements, time.Now().UTC())
+		response, ready, err := s.tryPublishRequest(ctx, sessionToken, request.Header.RequestHandle, acknowledgements, time.Now().UTC(), pending)
 		if err != nil {
 			return PublishResponse{}, err
 		}
@@ -1775,6 +1775,10 @@ func (s *SubscriptionService) publishPollInterval(sessionToken string) time.Dura
 // tryPublish performs one publishing cycle. It reports ready when it has a
 // response to send: either notifications, or a keep-alive that has come due.
 func (s *SubscriptionService) tryPublish(ctx context.Context, sessionToken string, request PublishRequest, acknowledgements []StatusCode, now time.Time) (PublishResponse, bool, error) {
+	return s.tryPublishRequest(ctx, sessionToken, request.Header.RequestHandle, acknowledgements, now, nil)
+}
+
+func (s *SubscriptionService) tryPublishRequest(ctx context.Context, sessionToken string, requestHandle uint32, acknowledgements []StatusCode, now time.Time, pending *queuedPublish) (PublishResponse, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -1814,6 +1818,11 @@ func (s *SubscriptionService) tryPublish(ctx context.Context, sessionToken strin
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		return PublishResponse{}, false, context.DeadlineExceeded
 	}
+	if pending != nil {
+		if err := pending.beginResponse(); err != nil {
+			return PublishResponse{}, false, err
+		}
+	}
 	notifications, more := s.takeNotifications(subscription, now)
 	message := s.buildMessage(subscription, notifications, now)
 
@@ -1823,7 +1832,7 @@ func (s *SubscriptionService) tryPublish(ctx context.Context, sessionToken strin
 	}
 	return PublishResponse{
 		Header: ResponseHeader{
-			Timestamp: now, RequestHandle: request.Header.RequestHandle,
+			Timestamp: now, RequestHandle: requestHandle,
 			ServiceResult: StatusGood, AdditionalHeader: NullExtensionObject(),
 		},
 		SubscriptionID:           subscription.id,

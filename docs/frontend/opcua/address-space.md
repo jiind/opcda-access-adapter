@@ -416,6 +416,11 @@ including a replacement on the same connection. The registration order and
 connection generation keep earlier Reads, notifications, and Browse results
 from replacing it.
 
+An item-level `OPC_E_INVALIDHANDLE` retires the affected type and access
+metadata unless a newer registration already supplied it. The node reports
+unknown metadata until DA supplies the replacement. A later explicit Read or
+Write can register the item again with the current type.
+
 Re-browsing a branch replaces its forward references, so the space reflects the
 source instead of accumulating nodes the source no longer has, while the
 inverse references that walk back up survive.

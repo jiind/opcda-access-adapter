@@ -58,8 +58,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #310 head `09bf87d620de2e149b6938a4d4af4f1d68154ec9`, checked out as PR merge `f6bd8c6`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, undecoded `VT_DATE` sample metadata, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46237175943/job/141266020231), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46237175943/job/141266020274) |
-| PR #310 and main CI | PR head above and main `50037269ef3d7730408660b4b500ab2cb2198267`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed on each revision. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46237175942), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46237671518) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #311 head `5432fe64620b59a2b44f05933af867ecb627534f`, checked out as PR merge `723bfa7`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, undecoded `VT_DATE` sample metadata, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46237991849/job/141268177599), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46237991849/job/141268177365) |
+| PR #311 CI | PR head above. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows tests for registration order in SyncIO and callbacks. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46237991920) |
 
 ### Graybox on the Windows laptop
 
@@ -1172,6 +1172,7 @@ or DA group registration confirms the node before a later Read, including
 when the source becomes unavailable. The correction passed 100 race-detector
 repetitions with these cases, overlapping Browse and Read results, and a
 source-confirmed `VT_DATE` sample whose value the adapter cannot decode.
+[PR #310 Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46237175943) · [PR #310 main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46237671518)
 
 ### OPC UA subscription result
 
@@ -1317,6 +1318,14 @@ The corrected Go tests cover Read and Write re-registration, a delayed
 old-group notification, a later Browse, and an older DA connection. The
 Windows SyncIO and callback tests check the registration sequence on the
 native results that supply those facts.
+
+The next Go tests found that an invalid handle left the obsolete type in
+the frontend's Write check. The corrected adapter returns `Bad_NodeIdUnknown`
+for the invalid handle and admits an explicit Write of the replacement type.
+The tests also cover Read re-registration, a delayed sample and Browse of
+the retired metadata, and a later-arriving invalid handle for an older
+registration. The targeted tests passed 100 race-detector repetitions on
+macOS arm64.
 
 ### COM reentry in setup and discovery
 

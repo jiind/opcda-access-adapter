@@ -162,6 +162,11 @@ Read and Write carry the registration metadata. A delayed sample from an older
 DA group leaves the latest registration in effect.
 [Access refresh tests](validation/compatibility.md#opc-ua-access-rights-after-da-re-registration)
 
+An item-level invalid handle clears the retired registration's OPC UA type
+and access metadata. This lets the next explicit Read or Write reach DA
+with the current type. An invalid handle from an older registration leaves
+metadata from a newer one in effect.
+
 AddItems, Read, and Write pin their request buffers and COM output
 addresses during the call. The Windows regression grows the Go stack
 before the test callback reads the buffers and returns the results.

@@ -100,6 +100,7 @@ and refreshes it when a later Read or notification reports a change.
 | Guided Windows Service | HTTP, gRPC, and OPC UA service-mode DA access, separate startup records, and cleanup on both architectures | LocalService with the pinned fixture. [Executed results](validation/compatibility.md#guided-setup-and-windows-service-result) |
 | Graybox Gray Simulator 1.7.9.701, x86 | HTTP and gRPC operations and recovery, OPC UA Write and subscriptions, MCP tools and repeated group cleanup, guided setup and Service lifecycle | HTTP LocalService activation received COM access denied. [Executed results](validation/compatibility.md#graybox-four-frontend-validation-on-2026-11-28) |
 | asyncua, open62541, OPC Foundation .NET | UA client behavior over a scripted DA source; all three gated in CI | No DA-side or conformance proof |
+| asyncua 2.0.1 with the DA 2.05a fixture | Automatic session reactivation, subscription recreation, and live Float delivery on 386 and amd64 | One client version and one fixture. [Executed results](validation/compatibility.md#asyncua-automatic-reactivation-with-a-live-da-source) |
 | MCP stdio | Independent Python client on both architectures, including same-session recovery, explicit resubscription, and group release | Pinned fixture and one stdio client. [MCP results](validation/compatibility.md#recorded-result-mcp-stdio-and-opc-foundation-fixture) |
 | OPC UA shared ItemID | Two client handles receive initial, changed, and restored values from the same fixture item on both architectures. A repeated handle is refused in the same request | One writable scalar fixture item. [Subscription result](validation/compatibility.md#opc-ua-subscription-result) |
 | SAFEARRAY notifications | gRPC and MCP carried changed and restored vectors and two-dimensional Int32 arrays. OPC UA Publish carried zero-based arrays and returned `Bad_NotSupported` for nonzero lower bounds. Both architectures passed | [Array results](validation/compatibility.md#two-dimensional-arrays-and-signed-lower-bounds) |
@@ -191,6 +192,12 @@ reactivation with the DA source still connected. The new SecureChannel
 recovered the unacknowledged notification with Republish and received the
 next pending notification from the original subscription.
 [Transport reactivation result](validation/compatibility.md#opc-ua-transport-reactivation-with-a-live-da-source)
+
+The Windows 386 and amd64 fixture jobs passed asyncua 2.0.1 automatic
+recovery after a transport interruption. The client reused its session,
+recreated its subscription, observed a live Float change and restoration,
+and deleted the recreated subscription.
+[asyncua recovery result](validation/compatibility.md#asyncua-automatic-reactivation-with-a-live-da-source)
 
 The real-DA gRPC probe passed on Windows 386 and amd64. Subscribe delivered
 the exact changed and restored scalar values. During an outage, the same

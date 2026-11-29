@@ -1698,6 +1698,11 @@ func (c *client) validateAddressSpaceStructure(token opcua.ChannelSecurityToken,
 				if !reference.IsForward || reference.NodeID.NodeID.Namespace == 0 {
 					continue
 				}
+				name := reference.BrowseName.Name
+				if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 512 ||
+					strings.ContainsFunc(name, unicode.IsControl) {
+					return fmt.Errorf("a DA reference returned a BrowseName outside the UA name bounds")
+				}
 				switch reference.NodeClass {
 				case opcua.NodeClassObject:
 					// A.3.1.2: a DA branch is an Object of FolderType, and its
@@ -1756,6 +1761,6 @@ func (c *client) validateAddressSpaceStructure(token opcua.ChannelSecurityToken,
 	if leaves == 0 {
 		return fmt.Errorf("the address space exposed no DA items to check")
 	}
-	fmt.Printf("opcua address space annexA branches=%d named=%d leaves=%d valuesLogged=false\n", branches, named, leaves)
+	fmt.Printf("opcua address space annexA branches=%d named=%d leaves=%d qualifiedNames=true valuesLogged=false\n", branches, named, leaves)
 	return nil
 }

@@ -1,8 +1,6 @@
 package opcua
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -26,23 +24,16 @@ func publishedItemNodeID(itemID opcda.DAItemID) NodeID {
 	if stringNodeIdentifierInBounds(direct.StringID) {
 		return direct
 	}
-	return StringNodeID(AdapterNamespaceIndex, escapedItemIdentifier(itemID, maxStringNodeIDCharacters))
+	return StringNodeID(AdapterNamespaceIndex,
+		boundedEscapedText(string(itemID), escapedItemNodePrefix, maxStringNodeIDCharacters))
 }
 
 func directItemBrowseName(itemID opcda.DAItemID) QualifiedName {
 	name := string(itemID)
 	if !qualifiedNameTextWithinBounds(name) {
-		name = escapedItemIdentifier(itemID, maxQualifiedNameCharacters)
+		name = boundedEscapedText(name, escapedItemNodePrefix, maxQualifiedNameCharacters)
 	}
 	return QualifiedName{Namespace: AdapterNamespaceIndex, Name: name}
-}
-
-func escapedItemIdentifier(itemID opcda.DAItemID, maxCharacters int) string {
-	identifier := escapedItemNodePrefix + url.PathEscape(string(itemID))
-	if len(identifier) <= maxCharacters {
-		return identifier
-	}
-	return fmt.Sprintf("%s#%x", escapedItemNodePrefix, sha256.Sum256([]byte(itemID)))
 }
 
 // ItemIDForNode decodes an exact direct or escaped DA ItemID. A long published

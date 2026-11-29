@@ -320,10 +320,10 @@ func (config AddressSpaceConfig) validate() error {
 
 func (config AddressSpaceConfig) ValidateForConfiguration() error { return config.validate() }
 
-// AdapterNamespaceIndex is the index this adapter's namespace occupies. Index 0
-// is the OPC UA namespace, so the adapter's own nodes start at 1.
-// AdapterNamespaceIndex is where this adapter's own nodes live: after the OPC
-// UA namespace at 0 and the local server at 1, which 10000-5 8.3.2 reserves.
+const localServerNamespaceIndex uint16 = 1
+
+// AdapterNamespaceIndex is the namespace for DA nodes. OPC 10000-5 §8.3.2
+// reserves index 0 for OPC UA and index 1 for the local server.
 const AdapterNamespaceIndex uint16 = 2
 
 // A branch visible again after removal receives a new binding even if it has
@@ -871,9 +871,7 @@ func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, 
 			}
 		}
 	}
-	// BrowseName and DisplayName come from what DA Browse returned. Design
-	// §35.2 forbids tidying them: no case changes and no delimiter rewriting.
-	node.BrowseName = QualifiedName{Namespace: AdapterNamespaceIndex, Name: entry.Name}
+	node.BrowseName = browseNameFromDA(entry.Name)
 	node.DisplayName = LocalizedText{Text: entry.Name}
 	if entry.Kind == opcda.BrowseEntryBranch {
 		node.populationGeneration = max(node.populationGeneration, connectionGeneration)

@@ -117,6 +117,11 @@ DA commands. The message pump also limits each pass, so command and release
 work can resume while messages remain queued.
 [STA dispatch regression](validation/compatibility.md#sta-message-dispatch-with-queued-da-work)
 
+When the DA thread stops, waiting Browse, Read, Write, and property calls
+return. Queued requests that were never dispatched report
+`RUNTIME_UNAVAILABLE`. A completed DA response remains available to its caller.
+[Runtime stop response regression](validation/compatibility.md#da-command-responses-after-runtime-stop)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

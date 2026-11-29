@@ -1434,6 +1434,22 @@ Before the correction, both architectures dispatched the timer after all 64
 commands and consumed all 96 queued messages in one pass.
 [Windows regressions before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46270429367)
 
+The corrected revision passed both regressions and the full OPC Foundation
+DA 2.05a fixture on Windows 386 and amd64.
+[Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46270628387) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46270628402)
+
+### DA command responses after runtime stop
+
+The Windows regression observes accepted Browse, Read, Write, property
+discovery, and property-value commands before the DA thread stops. Each
+waiting caller must receive `RUNTIME_UNAVAILABLE` when its command is left
+unexecuted. The response test also verifies that the waiting caller can
+retrieve a published Write result or DA method error after the stop signal.
+
+Before the correction, all five callers were still waiting after stop on
+both architectures.
+[Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46271323211)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

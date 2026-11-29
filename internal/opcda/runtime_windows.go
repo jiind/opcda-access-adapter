@@ -25,6 +25,29 @@ type daThreadCommand struct {
 	skipped func()
 }
 
+type daThreadResponse[T any] struct {
+	value T
+	err   error
+}
+
+func waitForDAThreadResponse[T any](ctx context.Context, stopped <-chan struct{}, responses <-chan daThreadResponse[T], operation, deadlineMessage string) (T, error) {
+	var empty T
+	select {
+	case response := <-responses:
+		return response.value, response.err
+	case <-ctx.Done():
+		return empty, &AdapterError{Code: CodeRuntimeDeadline, Message: deadlineMessage, Cause: ctx.Err()}
+	case <-stopped:
+		// The DA thread publishes a completed response before it stops.
+		select {
+		case response := <-responses:
+			return response.value, response.err
+		default:
+			return empty, NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime stopped before "+operation+" completed")
+		}
+	}
+}
+
 type daThreadSession struct {
 	server               *iopcServer
 	serverGroupHandle    uint32
@@ -514,29 +537,20 @@ func (r *windowsRuntime) Browse(ctx context.Context, request BrowseRequest) (Bro
 		}
 	}
 
-	type response struct {
-		result BrowseResult
-		err    error
-	}
-	responses := make(chan response, 1)
+	responses := make(chan daThreadResponse[BrowseResult], 1)
 	command := daThreadCommand{
 		context: ctx,
 		name:    "Browse",
 		run: func(session *daThreadSession) {
 			result, err := session.browseAddressSpace(request, r.config.Limits)
 			r.handleOperationFailure(session, err)
-			responses <- response{result: result, err: err}
+			responses <- daThreadResponse[BrowseResult]{value: result, err: err}
 		},
 	}
 	if err := r.enqueue(ctx, command); err != nil {
 		return BrowseResult{}, err
 	}
-	select {
-	case response := <-responses:
-		return response.result, response.err
-	case <-ctx.Done():
-		return BrowseResult{}, &AdapterError{Code: CodeRuntimeDeadline, Message: "Browse deadline exceeded", Cause: ctx.Err()}
-	}
+	return waitForDAThreadResponse(ctx, r.stopped, responses, command.name, "Browse deadline exceeded")
 }
 
 func (r *windowsRuntime) ReadBatch(ctx context.Context, request ReadRequest) ([]ReadResult, error) {
@@ -566,33 +580,24 @@ func (r *windowsRuntime) ReadBatch(ctx context.Context, request ReadRequest) ([]
 		}
 	}
 
-	type response struct {
-		results []ReadResult
-		err     error
-	}
-	responses := make(chan response, 1)
+	responses := make(chan daThreadResponse[[]ReadResult], 1)
 	command := daThreadCommand{
 		context: ctx,
 		name:    "Read",
 		run: func(session *daThreadSession) {
 			if session.syncIO == nil || session.registrations == nil {
-				responses <- response{err: NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is not connected")}
+				responses <- daThreadResponse[[]ReadResult]{err: NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is not connected")}
 				return
 			}
 			results, err := session.readDevice(ctx, request.Items, r.config.Limits.ArrayLimits())
 			r.handleOperationFailure(session, err)
-			responses <- response{results: results, err: err}
+			responses <- daThreadResponse[[]ReadResult]{value: results, err: err}
 		},
 	}
 	if err := r.enqueue(ctx, command); err != nil {
 		return nil, err
 	}
-	select {
-	case response := <-responses:
-		return response.results, response.err
-	case <-ctx.Done():
-		return nil, &AdapterError{Code: CodeRuntimeDeadline, Message: "Read deadline exceeded", Cause: ctx.Err()}
-	}
+	return waitForDAThreadResponse(ctx, r.stopped, responses, command.name, "Read deadline exceeded")
 }
 
 func (r *windowsRuntime) WriteBatch(ctx context.Context, items []WriteItem) ([]WriteResult, error) {
@@ -622,35 +627,26 @@ func (r *windowsRuntime) WriteBatch(ctx context.Context, items []WriteItem) ([]W
 		}
 	}
 
-	type response struct {
-		results []WriteResult
-		err     error
-	}
-	responses := make(chan response, 1)
+	responses := make(chan daThreadResponse[[]WriteResult], 1)
 	command := daThreadCommand{
 		context: ctx,
 		name:    "Write",
 		run: func(session *daThreadSession) {
 			if session.syncIO == nil || session.registrations == nil {
-				responses <- response{err: NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is not connected")}
+				responses <- daThreadResponse[[]WriteResult]{err: NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is not connected")}
 				return
 			}
 			results, err := session.writeValues(ctx, items, r.config.Limits.ArrayLimits())
 			r.handleOperationFailure(session, err)
-			responses <- response{results: results, err: err}
+			responses <- daThreadResponse[[]WriteResult]{value: results, err: err}
 		},
 	}
 	if err := r.enqueue(ctx, command); err != nil {
 		return nil, err
 	}
-	select {
-	case response := <-responses:
-		return response.results, response.err
-	case <-ctx.Done():
-		// An in-flight COM Write is deliberately not cancelled or replayed. The
-		// buffered response channel lets the owning DA thread finish safely.
-		return nil, &AdapterError{Code: CodeRuntimeDeadline, Message: "Write deadline exceeded; source outcome may be unknown", Cause: ctx.Err()}
-	}
+	// An in-flight COM Write can outlast the caller. Its buffered response
+	// lets the owning DA thread complete the operation safely.
+	return waitForDAThreadResponse(ctx, r.stopped, responses, command.name, "Write deadline exceeded; source outcome may be unknown")
 }
 
 func (r *windowsRuntime) Subscribe(ctx context.Context, request SubscribeRequest) (Subscription, error) {
@@ -979,29 +975,20 @@ func (r *windowsRuntime) AvailableItemProperties(ctx context.Context, itemID str
 		return nil, err
 	}
 
-	type response struct {
-		available []AvailableProperty
-		err       error
-	}
-	responses := make(chan response, 1)
+	responses := make(chan daThreadResponse[[]AvailableProperty], 1)
 	command := daThreadCommand{
 		context: ctx,
 		name:    "QueryAvailableProperties",
 		run: func(session *daThreadSession) {
 			available, err := session.queryAvailableProperties(itemID, r.config.Limits)
 			r.handleOperationFailure(session, err)
-			responses <- response{available: available, err: err}
+			responses <- daThreadResponse[[]AvailableProperty]{value: available, err: err}
 		},
 	}
 	if err := r.enqueue(ctx, command); err != nil {
 		return nil, err
 	}
-	select {
-	case response := <-responses:
-		return response.available, response.err
-	case <-ctx.Done():
-		return nil, &AdapterError{Code: CodeRuntimeDeadline, Message: "QueryAvailableProperties deadline exceeded", Cause: ctx.Err()}
-	}
+	return waitForDAThreadResponse(ctx, r.stopped, responses, command.name, "QueryAvailableProperties deadline exceeded")
 }
 
 // ItemProperties reads property values for one item. Results match the
@@ -1026,29 +1013,20 @@ func (r *windowsRuntime) ItemProperties(ctx context.Context, request ItemPropert
 		}
 	}
 
-	type response struct {
-		values []ItemPropertyValue
-		err    error
-	}
-	responses := make(chan response, 1)
+	responses := make(chan daThreadResponse[[]ItemPropertyValue], 1)
 	command := daThreadCommand{
 		context: ctx,
 		name:    "GetItemProperties",
 		run: func(session *daThreadSession) {
 			values, err := session.getItemProperties(request, r.config.Limits)
 			r.handleOperationFailure(session, err)
-			responses <- response{values: values, err: err}
+			responses <- daThreadResponse[[]ItemPropertyValue]{value: values, err: err}
 		},
 	}
 	if err := r.enqueue(ctx, command); err != nil {
 		return nil, err
 	}
-	select {
-	case response := <-responses:
-		return response.values, response.err
-	case <-ctx.Done():
-		return nil, &AdapterError{Code: CodeRuntimeDeadline, Message: "GetItemProperties deadline exceeded", Cause: ctx.Err()}
-	}
+	return waitForDAThreadResponse(ctx, r.stopped, responses, command.name, "GetItemProperties deadline exceeded")
 }
 
 func (r *windowsRuntime) validatePropertyItemID(itemID string) error {

@@ -86,6 +86,10 @@ Frontend cancellation does not safely interrupt an in-flight COM call. A call
 may complete after the client stops waiting. A permanently blocked call causes
 degraded state and fail-fast behavior; recovery requires process restart.
 
+When the DA thread finishes stopping, callers awaiting Browse, Read, Write,
+or property responses receive any result already published by the thread.
+A request that stopped before dispatch returns `RUNTIME_UNAVAILABLE`.
+
 ## Data contract
 
 Preserve exact ItemID, actual and canonical VARTYPE, raw 16-bit Quality,

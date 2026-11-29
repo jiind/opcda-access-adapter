@@ -457,6 +457,12 @@ func (config OPCUAFrontendConfig) validate() error {
 				"published at https://profiles.opcfoundation.org/, which OPC 10000-7 " +
 				"clause 1 points to rather than listing")
 	}
+	if config.NamespaceURI == "" {
+		return fmt.Errorf("the OPC UA frontend requires a stable namespace URI")
+	}
+	if config.SourceFolderName == "" {
+		return fmt.Errorf("the OPC UA frontend requires a source folder name")
+	}
 	return (opcua.AddressSpaceConfig{
 		ApplicationURI:   config.ApplicationURI,
 		NamespaceURI:     config.NamespaceURI,

@@ -186,9 +186,9 @@ environment variables.
 The operator supplies the required identity and profile URIs. Profile URIs
 come from the OPC Foundation profile database; the server does not verify them.
 The OPC UA standard namespace `http://opcfoundation.org/UA/` is reserved.
-Guided setup uses the
-application URI as `productUri` and `OPC DA Access Adapter` as `applicationName`;
-the environment-only path leaves those two optional fields empty by default.
+Guided setup uses the application URI as `productUri` and `OPC DA Access Adapter`
+as `applicationName`. The environment-only path leaves those fields empty by
+default.
 
 Shared DA limits and timeouts are in the [HTTP configuration table](../http/configuration.md#configuration).
 Use [guided setup](../../operations/setup.md) for configuration files and Windows Service execution.

@@ -25,6 +25,7 @@
 | OPC UA Browse refresh and item access rights | [Browse refresh result](#opc-ua-browse-refresh-and-item-access-rights) |
 | OPC UA nested Browse and property refresh | [Browse and property result](#opc-ua-browse-and-property-refresh) |
 | OPC UA discovery shared by multiple sessions | [Shared discovery result](#opc-ua-shared-browse-and-property-discovery) |
+| OPC UA branches removed and reintroduced during Browse | [Branch removal result](#opc-ua-removed-and-reintroduced-browse-branches) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -42,8 +43,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #286 head `81c6a2393c7445180c2e6b5a4e96aceb87208777`, checked out as PR merge `c1aa58e1dc6b331a52cac62a285520fb7e14bd02`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, the OPC UA analog deadband scenario, recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46208638783/job/141177061027), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46208638783/job/141177060763) |
-| PR #286 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46208638768) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #287 head `a85914c38c28a746ae3ab0ec3a1cb539524b5ece`, checked out as PR merge `5859773`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, the OPC UA analog deadband scenario, recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46209035132/job/141178328913), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46209035132/job/141178329397) |
+| PR #287 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46209035154) |
 
 ### Graybox on the Windows laptop
 
@@ -868,6 +869,26 @@ sessions for both operations. The probe printed status names only.
 The Go regression verifies one source call per pair, preservation of the
 underlying adapter error, independent cancellation of a waiting request, and a
 successful new attempt after refusal.
+
+### OPC UA removed and reintroduced Browse branches
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64 browsed a
+scripted DA source with a one-second refresh interval. The source exposed
+a branch, omitted it on the next root Browse, and returned it again with
+the same DA ItemID and different children. In each of three comparisons,
+the earlier revision `545cb81` returned `Good` for both Browse and a Read of
+`NodeClass` on the removed folder. The corrected adapter returned
+`Bad_NodeIdUnknown` for both. A direct Read of the known DA item returned
+a Good Float while the folder was absent. When the folder reappeared, the
+client saw its previous NodeID and the current children. The probe
+recorded statuses and metadata only.
+
+Go regressions check descendant and inverse-reference removal, preservation
+of a shared item's surviving reference, and reuse of retired folder slots
+after reconnect. A replacement that exceeds the node budget leaves the
+old branch intact. A delayed DA Browse cannot populate a new presence of
+the same folder. All three regressions passed 100 repetitions under the
+race detector.
 
 ### OPC UA subscription result
 

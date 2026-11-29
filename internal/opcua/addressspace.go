@@ -3,6 +3,7 @@ package opcua
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -239,6 +240,7 @@ type Node struct {
 	LocalValue func(now time.Time) Variant
 
 	References []Reference
+	branch     *browseBranch
 }
 
 // IsLocalVariable reports a variable the server answers from its own address
@@ -330,6 +332,13 @@ func (config AddressSpaceConfig) ValidateForConfiguration() error { return confi
 // UA namespace at 0 and the local server at 1, which 10000-5 8.3.2 reserves.
 const AdapterNamespaceIndex uint16 = 2
 
+// A branch visible again after removal receives a new binding even if it has
+// the same NodeID. Pending Browse results belong to the previous binding.
+type browseBranch struct {
+	id      NodeID
+	pathKey string
+}
+
 // AddressSpace holds the standard nodes plus the nodes discovered from the DA
 // source. It is safe for concurrent readers because a Browse can arrive on any
 // connection.
@@ -338,10 +347,8 @@ type AddressSpace struct {
 
 	mu    sync.RWMutex
 	nodes map[string]*Node
-	// branchIDs maps a browse path to the branch node that stands for it. A
-	// branch identifier carries the ItemID the source gave it, so it cannot be
-	// rebuilt from the path alone.
-	branchIDs map[string]NodeID
+	// branches indexes the bindings currently advertised by the source.
+	branches map[string]*browseBranch
 	// sourceFolder is the node DA branches and items hang from.
 	sourceFolder NodeID
 	// binaryLimits bounds the encoder used for the server's own structures.
@@ -364,7 +371,7 @@ func NewAddressSpace(config AddressSpaceConfig) (*AddressSpace, error) {
 	space := &AddressSpace{
 		config:       config,
 		nodes:        make(map[string]*Node),
-		branchIDs:    make(map[string]NodeID),
+		branches:     make(map[string]*browseBranch),
 		sourceFolder: StringNodeID(AdapterNamespaceIndex, config.SourceFolderName),
 		binaryLimits: DefaultBinaryLimits(),
 		// The start time is when the address space was built, which is when
@@ -415,7 +422,9 @@ func (s *AddressSpace) addStandardNodes() {
 		BrowseName:     QualifiedName{Namespace: AdapterNamespaceIndex, Name: s.config.SourceFolderName},
 		DisplayName:    LocalizedText{Text: s.config.SourceFolderName},
 		TypeDefinition: NumericNodeID(0, NodeIDFolderType),
+		branch:         &browseBranch{id: s.sourceFolder},
 	}
+	s.branches[""] = source.branch
 
 	// OPC 10000-5 8.3.2 places a Server object in every server's address
 	// space. A UA client reads its NamespaceArray before it does anything
@@ -714,59 +723,65 @@ func (s *AddressSpace) ResolveVariable(id NodeID, maxNodes int) (*Node, bool) {
 // path names. It replaces whatever that node previously referenced, so a
 // re-browse reflects the source rather than accumulating stale nodes.
 func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry) error {
-	return s.populateBranch(path, NodeID{}, entries, math.MaxInt, 0)
+	_, _, err := s.populateBranch(path, nil, entries, math.MaxInt, 0)
+	return err
 }
 
-func (s *AddressSpace) branchID(path []string) (NodeID, bool) {
+func (s *AddressSpace) branchNode(path []string) *Node {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.branchIDLocked(path)
+	return s.branchNodeLocked(path)
 }
 
-func (s *AddressSpace) branchIDLocked(path []string) (NodeID, bool) {
-	if len(path) == 0 {
-		return s.sourceFolder, true
+func (s *AddressSpace) branchNodeLocked(path []string) *Node {
+	if branch := s.branches[branchPathKey(path)]; branch != nil {
+		return s.nodes[nodeKey(branch.id)]
 	}
-	id, ok := s.branchIDs[branchPathKey(path)]
-	return id, ok
+	return nil
 }
 
-func (s *AddressSpace) populateBranch(path []string, expected NodeID, entries []opcda.BrowseEntry, maxNodes int, connectionGeneration uint64) error {
+func (s *AddressSpace) populateBranch(path []string, expected *browseBranch, entries []opcda.BrowseEntry, maxNodes int, connectionGeneration uint64) (*Node, []*Node, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	parentID, ok := s.branchIDLocked(path)
-	if !ok || (!expected.IsNull() && !parentID.Equal(expected)) {
-		return uacpError(StatusBadNodeIdUnknown, "browse path %v has no matching node", path)
-	}
-	parentKey := nodeKey(parentID)
-	previous, ok := s.nodes[parentKey]
-	if !ok {
-		return uacpError(StatusBadNodeIdUnknown, "browse path %v has no node", path)
+	previous := s.branchNodeLocked(path)
+	if previous == nil || (expected != nil && previous.branch != expected) {
+		return nil, nil, uacpError(StatusBadNodeIdUnknown, "browse path %v has no matching node", path)
 	}
 	if previous.populationGeneration > connectionGeneration {
-		return uacpError(StatusBadNotConnected, "the DA connection changed during Browse")
+		return nil, nil, uacpError(StatusBadNotConnected, "the DA connection changed during Browse")
 	}
 
-	// Count distinct additions while holding the same lock as the update.
-	// A refresh or another reference to an existing node uses no extra slot.
-	remaining := maxNodes - (len(s.nodes) - s.standardNodeCount)
+	// Validate and count the complete update before retiring a branch or
+	// publishing any new links. The node budget applies to the resulting space.
 	ids := make([]NodeID, len(entries))
-	newKeys := make(map[string]struct{})
+	returned := make(map[string]struct{}, len(entries))
+	additions := 0
 	for index, entry := range entries {
 		id, err := browseEntryID(path, entry)
 		if err != nil {
-			return uacpError(StatusBadInternalError, "%s", err.Error())
+			return nil, nil, uacpError(StatusBadInternalError, "%s", err.Error())
 		}
 		ids[index] = id
 		key := nodeKey(id)
-		if _, exists := s.nodes[key]; !exists {
-			newKeys[key] = struct{}{}
-			if len(newKeys) > remaining {
-				return uacpError(StatusBadTooManyOperations, "the address space would exceed its %d node limit", maxNodes)
+		if _, duplicate := returned[key]; !duplicate {
+			returned[key] = struct{}{}
+			if s.nodes[key] == nil {
+				additions++
 			}
 		}
 	}
+	retired := s.retiredBranches(previous, returned)
+	remaining := maxNodes - (len(s.nodes) - s.standardNodeCount)
+	if growth := additions - len(retired); growth > 0 && growth > remaining {
+		return nil, nil, uacpError(StatusBadTooManyOperations, "the address space would exceed its %d node limit", maxNodes)
+	}
+	for _, branch := range retired {
+		delete(s.branches, branch.branch.pathKey)
+		delete(s.nodes, nodeKey(branch.ID))
+		s.detachItemLinks(branch, nil)
+	}
+	s.detachItemLinks(previous, returned)
 
 	// Publish a new snapshot so a concurrent Browse can finish reading the
 	// previous references. The source supplies this branch's forward links.
@@ -782,11 +797,15 @@ func (s *AddressSpace) populateBranch(path []string, expected NodeID, entries []
 	for index, entry := range entries {
 		id := ids[index]
 		key := nodeKey(id)
-		child := nodeForEntry(id, entry, s.nodes[key], connectionGeneration)
+		child := nodeForEntry(id, parent.ID, entry, s.nodes[key], connectionGeneration)
 		s.nodes[key] = child
 		if entry.Kind == opcda.BrowseEntryBranch {
 			childPath := append(append([]string(nil), path...), entry.Name)
-			s.branchIDs[branchPathKey(childPath)] = child.ID
+			pathKey := branchPathKey(childPath)
+			if child.branch == nil {
+				child.branch = &browseBranch{id: id, pathKey: pathKey}
+			}
+			s.branches[pathKey] = child.branch
 		}
 		// Annex A.3.1.2: a folder standing for a DA branch references child
 		// branches with Organizes and DA leaves with HasComponent. The
@@ -800,8 +819,54 @@ func (s *AddressSpace) populateBranch(path []string, expected NodeID, entries []
 		addForward(&parent, reference, child)
 		addInverse(child, reference, &parent)
 	}
-	s.nodes[parentKey] = &parent
-	return nil
+	s.nodes[nodeKey(parent.ID)] = &parent
+	return &parent, retired, nil
+}
+
+func (s *AddressSpace) retiredBranches(parent *Node, returned map[string]struct{}) []*Node {
+	branches := []*Node{parent}
+	seen := make(map[*browseBranch]struct{})
+	for index := 0; index < len(branches); index++ {
+		for _, reference := range branches[index].References {
+			if !reference.IsForward || reference.NodeClass != NodeClassObject {
+				continue
+			}
+			key := nodeKey(reference.TargetID.NodeID)
+			if _, retained := returned[key]; index == 0 && retained {
+				continue
+			}
+			child := s.nodes[key]
+			if child == nil || child.branch == nil || s.branches[child.branch.pathKey] != child.branch {
+				continue
+			}
+			if _, visited := seen[child.branch]; !visited {
+				seen[child.branch] = struct{}{}
+				branches = append(branches, child)
+			}
+		}
+	}
+	return branches[1:]
+}
+
+func (s *AddressSpace) detachItemLinks(parent *Node, returned map[string]struct{}) {
+	for _, reference := range parent.References {
+		if !reference.IsForward || reference.NodeClass != NodeClassVariable {
+			continue
+		}
+		key := nodeKey(reference.TargetID.NodeID)
+		if _, retained := returned[key]; retained {
+			continue
+		}
+		item := s.nodes[key]
+		if item == nil {
+			continue
+		}
+		updated := *item
+		updated.References = slices.DeleteFunc(slices.Clone(item.References), func(link Reference) bool {
+			return !link.IsForward && link.TargetID.NodeID.Equal(parent.ID)
+		})
+		s.nodes[key] = &updated
+	}
 }
 
 func browseEntryID(path []string, entry opcda.BrowseEntry) (NodeID, error) {
@@ -822,7 +887,7 @@ func browseEntryID(path []string, entry opcda.BrowseEntry) (NodeID, error) {
 	}
 }
 
-func nodeForEntry(id NodeID, entry opcda.BrowseEntry, previous *Node, connectionGeneration uint64) *Node {
+func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, connectionGeneration uint64) *Node {
 	canonicalType := entry.CanonicalType
 	if canonicalType == nil && previous != nil {
 		// A fresh Browse normally omits the type that AddItems supplied.
@@ -832,14 +897,19 @@ func nodeForEntry(id NodeID, entry opcda.BrowseEntry, previous *Node, connection
 		ID:                   id,
 		populationGeneration: connectionGeneration,
 	}
-	if previous != nil && previous.populationGeneration == connectionGeneration &&
-		sameCanonicalType(previous.canonicalType, canonicalType) {
-		// The parent Browse only reports that this node still exists. Keep
-		// forward references and properties discovered by browsing the node.
-		*node = *previous
-		node.References = nil
+	if previous != nil {
+		// A branch keeps its links until its own refresh. The discovery cache
+		// requires a fresh browse after a connection change. For an item's
+		// properties, retain the facts confirmed for its current type and connection.
+		keepForward := entry.Kind == opcda.BrowseEntryBranch ||
+			(previous.populationGeneration == connectionGeneration && sameCanonicalType(previous.canonicalType, canonicalType))
+		if keepForward {
+			*node = *previous
+			node.References = nil
+		}
 		for _, reference := range previous.References {
-			if reference.IsForward {
+			if (reference.IsForward && keepForward) ||
+				(!reference.IsForward && entry.Kind == opcda.BrowseEntryItem && !reference.TargetID.NodeID.Equal(parentID)) {
 				node.References = append(node.References, reference)
 			}
 		}
@@ -849,6 +919,7 @@ func nodeForEntry(id NodeID, entry opcda.BrowseEntry, previous *Node, connection
 	node.BrowseName = QualifiedName{Namespace: AdapterNamespaceIndex, Name: entry.Name}
 	node.DisplayName = LocalizedText{Text: entry.Name}
 	if entry.Kind == opcda.BrowseEntryBranch {
+		node.populationGeneration = max(node.populationGeneration, connectionGeneration)
 		node.Class = NodeClassObject
 		node.TypeDefinition = NumericNodeID(0, NodeIDFolderType)
 		return node

@@ -542,22 +542,32 @@ to the client that caused it.
 ### Bounds and freshness
 
 `PopulationLimits` caps the total source node count and the depth of DA Browse.
-Each branch update checks its distinct new NodeIDs against the shared budget
-before changing the address space. A refresh can reuse known NodeIDs at the
-limit. If the new IDs do not fit, the previous branch contents stay available
-for a later retry.
+Each branch update counts distinct new NodeIDs and slots freed by removed
+folders before changing the address space. A refresh can reuse known NodeIDs
+and remove or replace folders at the limit. If the update exceeds the budget,
+the previous branch contents stay available for a later retry.
 
 A branch is reused for a configured refresh interval and then browsed again,
 because a DA address space can change while the server runs. A **failed browse
 is not recorded as done**, so the next caller retries rather than treating an
 empty branch as authoritative.
 
-The cache uses the exact UA NodeID and DA connection generation. When a parent
-refresh finds the same child, it retains the child's discovered descendants
-and applicable item properties from that connection. A branch whose DA ItemID
-changes has a new NodeID and receives its own Browse result. Reference
-descriptions carry the current type definition of the local target node.
+The cache uses the exact UA NodeID, DA connection generation, and whether the
+branch has stayed present. When a parent refresh finds the same child, it
+retains the child's discovered descendants and applicable item properties
+from that connection. Reference descriptions carry the current type
+definition of the local target node.
 [OPC UA Part 4, ReferenceDescription](https://reference.opcfoundation.org/specs/OPC-10000-4/7.29)
+
+When a refreshed parent no longer lists a branch, the adapter removes that
+folder, its discovered subfolders, and item references to those folders.
+The retired folder NodeIDs return `Bad_NodeIdUnknown`. Known DA variables can
+still be read by exact ItemID while the source serves them, and their
+references to surviving parents stay visible.
+
+A branch whose DA ItemID changes receives a new NodeID. A branch that
+reappears with the same NodeID receives a fresh source Browse. Results that
+arrive for the removed branch cannot populate the reintroduced one.
 
 Concurrent clients asking for the same branch **share one DA call**. A DA Browse
 is serialized on the runtime's owning thread, so several identical calls would

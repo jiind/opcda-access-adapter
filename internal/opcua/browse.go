@@ -536,11 +536,12 @@ func (s *BrowseService) browse(ctx context.Context, session string, request Brow
 		// sees the source's current contents rather than a stale snapshot. A
 		// population failure is reported for that node alone; the other nodes
 		// in the same request are unaffected.
-		if err := s.ensurePopulated(ctx, description.NodeID, now); err != nil {
+		node, err := s.ensurePopulated(ctx, description.NodeID, now)
+		if err != nil {
 			results = append(results, BrowseResult{StatusCode: statusForPopulationError(err)})
 			continue
 		}
-		result := s.browseNode(description)
+		result := s.browseNode(description, node)
 		if len(result.References) > maximum {
 			// Only retain the reference tails that could receive a continuation
 			// point. The number of nodes in this request can exceed that bound.
@@ -590,11 +591,11 @@ func (s *BrowseService) browse(ctx context.Context, session string, request Brow
 	return response, err
 }
 
-// ensurePopulated fills the branch a node stands for. Only the source folder
-// and branch nodes have a DA browse path; anything else needs no population.
-func (s *BrowseService) ensurePopulated(ctx context.Context, id NodeID, now time.Time) error {
+// ensurePopulated returns the branch snapshot that was browsed. A later
+// address-space lookup might find a replacement with the same NodeID.
+func (s *BrowseService) ensurePopulated(ctx context.Context, id NodeID, now time.Time) (*Node, error) {
 	if s.populator == nil {
-		return nil
+		return nil, nil
 	}
 	if id.Equal(s.space.SourceFolderID()) {
 		return s.populator.ensureBranch(ctx, nil, id, now)
@@ -604,11 +605,11 @@ func (s *BrowseService) ensurePopulated(ctx context.Context, id NodeID, now time
 	// here rather than when the item node is created, so an item nobody browses
 	// costs no call to the source.
 	if node, kind := s.space.ClassifyNode(id); kind == NodeKindItem {
-		return s.populator.EnsureItemProperties(ctx, node.ItemID, now)
+		return nil, s.populator.EnsureItemProperties(ctx, node.ItemID, now)
 	}
 	path, ok := PathForNode(id)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	return s.populator.ensureBranch(ctx, path, id, now)
 }
@@ -623,15 +624,18 @@ func statusForPopulationError(err error) StatusCode {
 	return statusForRuntimeError(err)
 }
 
-func (s *BrowseService) browseNode(description BrowseDescription) BrowseResult {
+func (s *BrowseService) browseNode(description BrowseDescription, node *Node) BrowseResult {
 	// Table 112's INVALID and anything outside the enumeration alike: neither
 	// names a direction to browse in.
 	if !description.BrowseDirection.Valid() {
 		return BrowseResult{StatusCode: StatusBadBrowseDirectionInvalid}
 	}
-	node, ok := s.space.Node(description.NodeID)
-	if !ok {
-		return BrowseResult{StatusCode: StatusBadNodeIdUnknown}
+	if node == nil {
+		var ok bool
+		node, ok = s.space.Node(description.NodeID)
+		if !ok {
+			return BrowseResult{StatusCode: StatusBadNodeIdUnknown}
+		}
 	}
 	// Table 34: an unspecified referenceTypeId returns all references. A
 	// specified one that names no reference type is an error rather than a

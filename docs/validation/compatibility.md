@@ -1365,6 +1365,16 @@ passed 100 race-detector repetitions on macOS arm64. An independent asyncua
 2.0.1 client also completed the explicit scalar Write on the scripted
 replacement connection and read back its new type and rank.
 
+The full OPC Foundation DA 2.05a fixture passed on Windows 386 and amd64 for
+the same PR. [Windows fixture results](https://github.com/jiind/opcda-access-adapter/actions/runs/46239359730)
+
+### gRPC Subscribe revised update rate
+
+A gRPC client connected to a DA runtime test double with a requested rate of
+250 ms and a source-revised rate of 4,294,967,295 ms. The earlier response
+reported 3,600,000 ms. The corrected `created` message carries the exact
+requested and revised rates through the protobuf connection.
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

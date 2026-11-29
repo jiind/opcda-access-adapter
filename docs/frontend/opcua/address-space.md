@@ -598,6 +598,12 @@ to the client that caused it.
 
 ### Bounds and freshness
 
+Browse checks each description's direction, starting node, and reference
+type before looking up a branch or item properties in DA. A rejected
+description returns its own status, and valid descriptions in the same
+request continue in order.
+[OPC UA Part 4 §5.9.2](https://reference.opcfoundation.org/specs/OPC-10000-4/5.9.2)
+
 `PopulationLimits` caps the total source node count and the depth of DA Browse.
 Each branch update counts distinct new NodeIDs and slots freed by removed
 folders before changing the address space. A refresh can reuse known NodeIDs

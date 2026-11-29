@@ -403,6 +403,8 @@ func (r *windowsRuntime) releaseSubscription(session *daThreadSession, subscript
 }
 
 func (r *windowsRuntime) processReadyCommands(session *daThreadSession) bool {
+	const commandsPerMessagePass = 16
+	commandsSinceMessagePass := 0
 	for {
 		if r.degraded.Load() {
 			select {
@@ -428,6 +430,12 @@ func (r *windowsRuntime) processReadyCommands(session *daThreadSession) bool {
 				r.runCommand(session, command)
 			} else if command.skipped != nil {
 				command.skipped()
+			}
+			commandsSinceMessagePass++
+			if commandsSinceMessagePass == commandsPerMessagePass {
+				// A steady DA backlog must still let the STA dispatch messages.
+				pumpWindowMessages()
+				commandsSinceMessagePass = 0
 			}
 		default:
 			r.updateQueueDepth()

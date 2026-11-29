@@ -112,6 +112,11 @@ the DA thread completes COM cleanup. A group awaiting handoff is released
 if the runtime becomes unavailable during setup.
 [Runtime termination regression](validation/compatibility.md#da-subscription-invalidation-on-runtime-termination)
 
+The DA thread dispatches Windows messages between bounded batches of queued
+DA commands. The message pump also limits each pass, so command and release
+work can resume while messages remain queued.
+[STA dispatch regression](validation/compatibility.md#sta-message-dispatch-with-queued-da-work)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

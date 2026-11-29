@@ -423,24 +423,43 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 	}
 	item := *previous
 	variableType := variableTypeFor(available, facts.euType, &item)
-	bindings := variableType.Properties
+	others := otherPropertiesFor(available, variableType.Properties)
+	proposed := make([]*Node, 0, len(variableType.Properties)+len(others))
+	for _, binding := range variableType.Properties {
+		proposed = append(proposed, nodeForPropertyBinding(itemID, binding))
+	}
+	duplicated := duplicateDescriptions(others)
+	for _, offered := range others {
+		proposed = append(proposed, otherPropertyNode(itemID, offered, duplicated[offered.Description]))
+	}
 
-	others := otherPropertiesFor(available, bindings)
-	needed := 0
-	for _, binding := range bindings {
-		if _, exists := s.nodes[nodeKey(ItemPropertyNodeID(itemID, binding.BrowseName))]; !exists {
-			needed++
+	nextCount := len(s.nodes) - s.standardNodeCount
+	returned := make(map[string]struct{}, len(proposed))
+	properties := proposed[:0]
+	for _, property := range proposed {
+		propertyKey := nodeKey(property.ID)
+		if _, duplicate := returned[propertyKey]; duplicate {
+			continue
+		}
+		returned[propertyKey] = struct{}{}
+		properties = append(properties, property)
+		if _, exists := s.nodes[propertyKey]; !exists {
+			nextCount++
 		}
 	}
-	for _, property := range others {
-		if _, exists := s.nodes[nodeKey(OtherPropertyNodeID(itemID, property.ID))]; !exists {
-			needed++
+	var retired []string
+	for _, id := range previous.propertyNodeIDs {
+		propertyKey := nodeKey(id)
+		if _, keep := returned[propertyKey]; !keep {
+			retired = append(retired, propertyKey)
 		}
 	}
 	// The same rule as ResolveVariable: a non-positive budget attaches nothing.
-	if len(s.nodes)-s.standardNodeCount+needed > max(maxNodes, 0) {
-		return nil, uacpError(StatusBadTooManyOperations, "%d property nodes for %q would exceed the %d node limit",
-			needed, itemID, maxNodes)
+	if nextCount-len(retired) > max(maxNodes, 0) {
+		return nil, uacpError(StatusBadTooManyOperations, "property nodes for %q would exceed the %d node limit", itemID, maxNodes)
+	}
+	for _, propertyKey := range retired {
+		delete(s.nodes, propertyKey)
 	}
 	// Re-attaching replaces the previous set rather than adding to it, so a
 	// source that stops offering a property stops reporting it.
@@ -454,56 +473,34 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 	// the type is set here, where those are known, rather than at item creation
 	// where they are not.
 	item.TypeDefinition = NumericNodeID(0, variableType.TypeID)
-	for _, binding := range bindings {
-		id := ItemPropertyNodeID(itemID, binding.BrowseName)
-		if _, exists := s.nodes[nodeKey(id)]; !exists {
-			s.nodes[nodeKey(id)] = &Node{
-				ID:    id,
-				Class: NodeClassVariable,
-				// OPC 10000-3 8.3: "if they want to provide a standard
-				// Property, its BrowseName shall have the namespace of the
-				// standards body although the namespace of the NodeId reflects
-				// something else, for example the local Server". These five are
-				// the OPC Foundation's own properties of AnalogItemType and
-				// TwoStateDiscreteType, so their names live in namespace zero
-				// and only their identifiers are this adapter's. A client
-				// following the standard VariableType model looks for
-				// 0:EURange, and would not find one named anywhere else.
-				BrowseName:     QualifiedName{Namespace: 0, Name: binding.BrowseName},
-				DisplayName:    LocalizedText{Text: binding.BrowseName},
-				TypeDefinition: NumericNodeID(0, NodeIDPropertyType),
-				DataType:       NumericNodeID(0, binding.DataType),
-				DataTypeKnown:  true,
-				ValueRank:      ValueRankScalar,
-				ItemID:         itemID,
-				// A property is readable. Whether the source will actually
-				// answer is the source's decision, reported per property.
-				AccessLevel:       AccessLevelCurrentRead,
-				AccessRightsKnown: true,
-			}
-		}
-		property := s.nodes[nodeKey(id)]
-		addForward(&item, NumericNodeID(0, NodeIDHasProperty), property)
-		if len(property.References) == 0 {
-			addInverse(property, NumericNodeID(0, NodeIDHasProperty), &item)
-		}
-	}
-	// Table A.1's last row: everything else the source offers, named by its own
-	// description and typed by its own VARTYPE.
-	duplicated := duplicateDescriptions(others)
-	for _, offered := range others {
-		id := OtherPropertyNodeID(itemID, offered.ID)
-		if _, exists := s.nodes[nodeKey(id)]; !exists {
-			s.nodes[nodeKey(id)] = otherPropertyNode(itemID, offered, duplicated[offered.Description])
-		}
-		property := s.nodes[nodeKey(id)]
-		addForward(&item, NumericNodeID(0, NodeIDHasProperty), property)
-		if len(property.References) == 0 {
-			addInverse(property, NumericNodeID(0, NodeIDHasProperty), &item)
-		}
+	item.propertyNodeIDs = make([]NodeID, 0, len(properties))
+	hasProperty := NumericNodeID(0, NodeIDHasProperty)
+	for _, property := range properties {
+		item.propertyNodeIDs = append(item.propertyNodeIDs, property.ID)
+		addForward(&item, hasProperty, property)
+		addInverse(property, hasProperty, &item)
+		s.nodes[nodeKey(property.ID)] = property
 	}
 	s.nodes[key] = &item
 	return item.canonicalType, nil
+}
+
+func nodeForPropertyBinding(itemID opcda.DAItemID, binding itemPropertyBinding) *Node {
+	// OPC 10000-3 8.3 assigns the BrowseName of a standard Property to
+	// the standards body's namespace. Its instance NodeID is local.
+	return &Node{
+		ID:                ItemPropertyNodeID(itemID, binding.BrowseName),
+		Class:             NodeClassVariable,
+		BrowseName:        QualifiedName{Namespace: 0, Name: binding.BrowseName},
+		DisplayName:       LocalizedText{Text: binding.BrowseName},
+		TypeDefinition:    NumericNodeID(0, NodeIDPropertyType),
+		DataType:          NumericNodeID(0, binding.DataType),
+		DataTypeKnown:     true,
+		ValueRank:         ValueRankScalar,
+		ItemID:            itemID,
+		AccessLevel:       AccessLevelCurrentRead,
+		AccessRightsKnown: true,
+	}
 }
 
 // keepNonPropertyReferences drops the HasProperty references a previous attach

@@ -261,6 +261,11 @@ and retries discovery on the next request. An individual property HRESULT
 still allows the other facts from a successful call to be applied.
 [Property lookup result](validation/compatibility.md#opc-ua-retry-after-property-value-lookup-failure)
 
+OPC UA discovery refreshes vendor property names and types at their existing
+NodeIDs and retires properties removed from the source inventory. A replacement
+can reuse retired slots, including after a DA reconnect.
+[Property inventory result](validation/compatibility.md#opc-ua-vendor-property-refresh-and-retirement)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

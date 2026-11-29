@@ -27,6 +27,7 @@
 | OPC UA discovery shared by multiple sessions | [Shared discovery result](#opc-ua-shared-browse-and-property-discovery) |
 | OPC UA branches removed and reintroduced during Browse | [Branch removal result](#opc-ua-removed-and-reintroduced-browse-branches) |
 | OPC UA retry after failure reading property values | [Property lookup result](#opc-ua-retry-after-property-value-lookup-failure) |
+| OPC UA property metadata refresh and retirement | [Property inventory result](#opc-ua-vendor-property-refresh-and-retirement) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -44,8 +45,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #288 head `9eac986e6bc084efbd5da489c2a551b583c8f7bf`, checked out as PR merge `53d5d8a`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46209823030/job/141180793341), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46209823030/job/141180793118) |
-| PR #288 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46209823041) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #289 head `d1203d25b3f0963376e50cfbce0b001c643c52f4`, checked out as PR merge `6ecd4a2`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46210276763/job/141182214502), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46210276763/job/141182214268) |
+| PR #289 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46210276754) |
 
 ### Graybox on the Windows laptop
 
@@ -905,6 +906,22 @@ The Go regression matched the Browse statuses for disconnection, deadline
 and queue saturation. Each case made a fresh lookup on retry and retained
 the successful Scan Rate result alongside a per-property failure for EU
 Type. The regression passed 100 repetitions under the race detector.
+
+### OPC UA vendor property refresh and retirement
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+browsed a scripted source with a one-second refresh interval. The source
+changed a vendor property's description and its VARTYPE from `VT_I4`
+to `VT_R4`, then removed that PropertyID from the inventory. Across three
+comparisons, the earlier adapter kept the old BrowseName and Int32 DataType
+and returned `Good` for Browse and NodeClass Read after removal. The
+corrected adapter kept the same NodeID with the current name and Float
+DataType, then returned `Bad_NodeIdUnknown` for both operations after removal.
+
+The Go regressions verify reuse of retired property slots after a reconnect.
+They also verify that a refused replacement leaves the previous inventory
+intact with no partial attachment. Both passed 100 repetitions under the
+race detector.
 
 ### OPC UA subscription result
 

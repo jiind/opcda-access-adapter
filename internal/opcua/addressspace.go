@@ -193,6 +193,9 @@ type Node struct {
 	// node's forward references and discovered item properties.
 	populationGeneration uint64
 	propertiesDiscovered bool
+	// Keep ownership until the next discovery, even when a parent refresh
+	// clears the item's property references.
+	propertyNodeIDs []NodeID
 	// DataTypeKnown records whether the canonical DA type has a concrete UA
 	// mapping. The source typically supplies the type in an AddItems result.
 	DataTypeKnown bool
@@ -907,6 +910,7 @@ func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, 
 			*node = *previous
 			node.References = nil
 		}
+		node.propertyNodeIDs = previous.propertyNodeIDs
 		for _, reference := range previous.References {
 			if (reference.IsForward && keepForward) ||
 				(!reference.IsForward && entry.Kind == opcda.BrowseEntryItem && !reference.TargetID.NodeID.Equal(parentID)) {

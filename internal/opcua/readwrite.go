@@ -404,12 +404,11 @@ func (s *DataAccessService) Read(ctx context.Context, request ReadRequest, now t
 	// Table A.1 property reads are answered one at a time. Each names its own
 	// item and its own DA property identifiers, and there is no DA call that
 	// reads properties of several items at once.
-	type propertyTarget struct {
-		index   int
-		itemID  opcda.DAItemID
-		binding itemPropertyBinding
+	type propertyRead struct {
+		index int
+		itemPropertyTarget
 	}
-	var propertyTargets []propertyTarget
+	var propertyTargets []propertyRead
 
 	for index, target := range request.NodesToRead {
 		// Array values are returned whole. The adapter does not slice DA values.
@@ -417,26 +416,19 @@ func (s *DataAccessService) Read(ctx context.Context, request ReadRequest, now t
 			results[index] = failedDataValue(StatusBadIndexRangeInvalid)
 			continue
 		}
-		// An item and a property identifier are both self-describing, so
-		// either can be read without having been browsed. A source need not
-		// implement Browse at all.
+		// A self-describing identifier can be read without prior Browse.
 		node, kind := s.space.ResolveNode(target.NodeID, s.limits.MaxNodes)
 		if kind == NodeKindUnknown {
 			results[index] = failedDataValue(StatusBadNodeIdUnknown)
 			continue
 		}
 		if kind == NodeKindItemProperty && target.AttributeID == AttributeValue {
-			if itemID, binding, named := ItemPropertyForNode(target.NodeID); named {
-				propertyTargets = append(propertyTargets,
-					propertyTarget{index: index, itemID: itemID, binding: binding})
-				continue
+			property, ok := propertyReadTarget(node, target.NodeID)
+			if ok {
+				propertyTargets = append(propertyTargets, propertyRead{index: index, itemPropertyTarget: property})
+			} else {
+				results[index] = failedDataValue(StatusBadNodeIdUnknown)
 			}
-			// Table A.1's last row: a property the table does not name is
-			// read as itself, with the source's own value and no mapping.
-			itemID, id, _ := OtherPropertyForNode(target.NodeID)
-			propertyTargets = append(propertyTargets, propertyTarget{
-				index: index, itemID: itemID, binding: rawPropertyBinding(id),
-			})
 			continue
 		}
 		if node == nil {

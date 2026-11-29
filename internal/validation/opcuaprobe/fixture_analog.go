@@ -154,11 +154,29 @@ func (c *client) validateFixtureEURange(token opcua.ChannelSecurityToken, sessio
 		return err
 	}
 	node := opcua.ItemPropertyNodeID(fixtureAnalogItem, "EURange")
-	found := slices.ContainsFunc(references, func(reference opcua.ReferenceDescription) bool {
-		return reference.IsForward && reference.BrowseName.Name == "EURange" && reference.NodeID.NodeID.Equal(node)
-	})
+	var found bool
+	for _, reference := range references {
+		if !reference.IsForward || !reference.ReferenceTypeID.Equal(opcua.NumericNodeID(0, opcua.NodeIDHasProperty)) {
+			continue
+		}
+		if !nodeIDWithinStringBounds(reference.NodeID.NodeID) {
+			return fmt.Errorf("a DA property returned a string NodeID outside the UA identifier bounds")
+		}
+		if reference.BrowseName.Name == "EURange" && reference.NodeID.NodeID.Equal(node) {
+			found = true
+		}
+	}
 	if !found {
 		return fmt.Errorf("Browse did not expose EURange after learning the canonical type")
+	}
+	legacy := opcua.StringNodeID(node.Namespace, "property:EURange\x1f"+fixtureAnalogItem)
+	legacyStatus, legacyValue, err := c.readAttributeValue(token, session, legacy, opcua.AttributeNodeID, 577)
+	if err != nil {
+		return err
+	}
+	actual, ok := legacyValue.Value.(opcua.NodeID)
+	if legacyStatus != opcua.StatusGood || !ok || !actual.Equal(node) {
+		return fmt.Errorf("the earlier EURange NodeID did not resolve to the published property")
 	}
 	status, value, err := c.readAttributeValue(token, session, node, opcua.AttributeValue, 574)
 	if err != nil {

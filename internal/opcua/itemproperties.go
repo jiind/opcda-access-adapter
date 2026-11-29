@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/jiind/opcda-access-adapter/internal/opcda"
 )
@@ -350,40 +349,24 @@ func asFloat64(value any) (float64, bool) {
 // there is no unit identifier to give.
 const unitIDNotAvailable int32 = -1
 
-// propertyNodePrefix marks a node identifier as naming a property of a DA item.
-const propertyNodePrefix = "property:"
-
-// propertyNodeSeparator cannot appear in a UA BrowseName, so a property node
-// identifier can always be split back into its two parts.
-const propertyNodeSeparator = "\x1f"
-
-// ItemPropertyNodeID is the node identifier for one Table A.1 property of a DA
-// item. Like an item node it is self-describing and carries the exact ItemID,
-// so a client that knows its ItemIDs can read a property without browsing --
-// which matters because DA Browse is optional.
-func ItemPropertyNodeID(itemID opcda.DAItemID, browseName string) NodeID {
-	return StringNodeID(AdapterNamespaceIndex,
-		propertyNodePrefix+browseName+propertyNodeSeparator+string(itemID))
+// itemPropertyTarget separates the owner used by GetItemProperties from a
+// separate ItemID that the source may provide for Write.
+type itemPropertyTarget struct {
+	itemID  opcda.DAItemID
+	binding itemPropertyBinding
 }
 
-// ItemPropertyForNode recovers the item and property a node identifier names.
-func ItemPropertyForNode(id NodeID) (opcda.DAItemID, itemPropertyBinding, bool) {
-	if id.Namespace != AdapterNamespaceIndex || id.Type != NodeIDTypeString {
-		return "", itemPropertyBinding{}, false
+func propertyReadTarget(node *Node, id NodeID) (itemPropertyTarget, bool) {
+	if node != nil && node.property != nil {
+		return *node.property, true
 	}
-	rest, found := strings.CutPrefix(id.StringID, propertyNodePrefix)
-	if !found {
-		return "", itemPropertyBinding{}, false
+	if itemID, binding, ok := ItemPropertyForNode(id); ok {
+		return itemPropertyTarget{itemID: itemID, binding: binding}, true
 	}
-	name, itemID, found := strings.Cut(rest, propertyNodeSeparator)
-	if !found || itemID == "" {
-		return "", itemPropertyBinding{}, false
+	if itemID, property, ok := OtherPropertyForNode(id); ok {
+		return itemPropertyTarget{itemID: itemID, binding: rawPropertyBinding(property)}, true
 	}
-	binding, ok := bindingForBrowseName(name)
-	if !ok {
-		return "", itemPropertyBinding{}, false
-	}
-	return opcda.DAItemID(itemID), binding, true
+	return itemPropertyTarget{}, false
 }
 
 // AttachItemProperties gives a source variable the Table A.1 property nodes the
@@ -501,6 +484,7 @@ func nodeForPropertyBinding(itemID opcda.DAItemID, binding itemPropertyBinding) 
 		ItemID:            itemID,
 		AccessLevel:       AccessLevelCurrentRead,
 		AccessRightsKnown: true,
+		property:          &itemPropertyTarget{itemID: itemID, binding: binding},
 	}
 }
 
@@ -523,6 +507,9 @@ func keepNonPropertyReferences(references []Reference) []Reference {
 func (n *Node) IsItemPropertyNode() bool {
 	if n == nil {
 		return false
+	}
+	if n.property != nil {
+		return true
 	}
 	if _, _, ok := OtherPropertyForNode(n.ID); ok {
 		return true
@@ -609,39 +596,6 @@ func (s *AddressSpace) ResolveNode(id NodeID, maxNodes int) (*Node, NodeKind) {
 // claim -- Scan Rate, EU Type, EU Info and anything a vendor adds. The nine
 // named rows are the ones a Part 8 client looks for by BrowseName; these are
 // the ones it finds by browsing.
-
-// otherPropertyNodePrefix marks a node identifier as naming a DA property that
-// Table A.1 does not name. A.3.1.4 says the PropertyID is part of the NodeId,
-// and the identifier is used rather than the description because a description
-// is the server's prose and may change without the property changing.
-const otherPropertyNodePrefix = "daproperty:"
-
-// OtherPropertyNodeID is the node identifier for one unnamed DA property.
-func OtherPropertyNodeID(itemID opcda.DAItemID, id opcda.PropertyID) NodeID {
-	return StringNodeID(AdapterNamespaceIndex,
-		otherPropertyNodePrefix+strconv.FormatUint(uint64(id), 10)+propertyNodeSeparator+string(itemID))
-}
-
-// OtherPropertyForNode recovers the item and DA property a node identifier
-// names.
-func OtherPropertyForNode(id NodeID) (opcda.DAItemID, opcda.PropertyID, bool) {
-	if id.Namespace != AdapterNamespaceIndex || id.Type != NodeIDTypeString {
-		return "", 0, false
-	}
-	rest, found := strings.CutPrefix(id.StringID, otherPropertyNodePrefix)
-	if !found {
-		return "", 0, false
-	}
-	identifier, itemID, found := strings.Cut(rest, propertyNodeSeparator)
-	if !found || itemID == "" {
-		return "", 0, false
-	}
-	parsed, err := strconv.ParseUint(identifier, 10, 32)
-	if err != nil {
-		return "", 0, false
-	}
-	return opcda.DAItemID(itemID), opcda.PropertyID(parsed), true
-}
 
 // otherPropertiesFor reports the properties a source offers that the item's
 // VariableType does not already carry, and that the adapter can represent.
@@ -736,6 +690,7 @@ func otherPropertyNode(itemID opcda.DAItemID, property opcda.AvailableProperty, 
 		ItemID:            itemID,
 		AccessLevel:       AccessLevelCurrentRead,
 		AccessRightsKnown: true,
+		property:          &itemPropertyTarget{itemID: itemID, binding: rawPropertyBinding(property.ID)},
 	}
 	// A.3.1.4: a property with its own ItemID is a DA item in its own right,
 	// and is writable. The access level says so only because a Write to it

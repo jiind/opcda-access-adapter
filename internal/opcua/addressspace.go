@@ -231,6 +231,7 @@ type Node struct {
 
 	References []Reference
 	branch     *browseBranch
+	property   *itemPropertyTarget
 }
 
 // IsLocalVariable reports a variable the server answers from its own address
@@ -573,6 +574,10 @@ func (s *AddressSpace) Node(id NodeID) (*Node, bool) {
 	defer s.mu.RUnlock()
 	if node, ok := s.nodes[nodeKey(id)]; ok {
 		return node, true
+	}
+	if canonical, ok := legacyPropertyAlias(id); ok {
+		node, exists := s.nodes[nodeKey(canonical)]
+		return node, exists
 	}
 	// Accept the old branch identifier for the same reported path and
 	// ItemID. Resolving an alias does not populate a branch.

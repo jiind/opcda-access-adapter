@@ -382,7 +382,7 @@ func propertyReadTarget(node *Node, id NodeID) (itemPropertyTarget, bool) {
 // way a branch is, so a set that does not fit is refused rather than attached in
 // part. A client cannot tell a truncated property list from a complete one.
 func (s *AddressSpace) AttachItemProperties(itemID opcda.DAItemID, available []opcda.AvailableProperty, euType opcda.EUType, maxNodes int) error {
-	_, err := s.attachItemProperties(itemID, available, itemPropertyFacts{euType: euType}, maxNodes, 0)
+	_, err := s.attachItemProperties(itemID, available, itemPropertyFacts{euType: euType}, maxNodes, 0, nil)
 	return err
 }
 
@@ -393,7 +393,7 @@ type itemPropertyFacts struct {
 }
 
 // attachItemProperties reports the canonical type used to choose the mapping.
-func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []opcda.AvailableProperty, facts itemPropertyFacts, maxNodes int, generation uint64) (*opcda.DAVarType, error) {
+func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []opcda.AvailableProperty, facts itemPropertyFacts, maxNodes int, generation uint64, observed *Node) (*opcda.DAVarType, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := nodeKey(publishedItemNodeID(itemID))
@@ -403,6 +403,9 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 	}
 	if previous.populationGeneration > generation {
 		return nil, uacpError(StatusBadNotConnected, "the DA connection changed during property discovery")
+	}
+	if observed != nil && observed.propertyRevision != previous.propertyRevision {
+		return nil, uacpError(StatusBadOutOfService, "the DA item changed during property discovery")
 	}
 	item := *previous
 	variableType := variableTypeFor(available, facts.euType, &item)
@@ -468,6 +471,24 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 	}
 	s.nodes[key] = &item
 	return item.canonicalType, nil
+}
+
+// clearItemProperties retires the property nodes and derived attributes on a
+// copy of an item. The caller holds the address-space write lock.
+func (s *AddressSpace) clearItemProperties(node *Node) {
+	node.propertyRevision++
+	for _, id := range node.propertyNodeIDs {
+		delete(s.nodes, nodeKey(id))
+	}
+	if len(node.propertyNodeIDs) > 0 {
+		node.References = keepNonPropertyReferences(slices.Clone(node.References))
+	}
+	node.propertyNodeIDs = nil
+	node.propertiesDiscovered = false
+	node.TypeDefinition = NumericNodeID(0, NodeIDDataItemType)
+	node.DescriptionOffered = false
+	node.MinimumSamplingInterval = 0
+	node.MinimumSamplingIntervalKnown = false
 }
 
 func nodeForPropertyBinding(itemID opcda.DAItemID, binding itemPropertyBinding) *Node {

@@ -117,3 +117,46 @@ func TestConcurrentDiscoveryPreservesTheSharedSourceError(t *testing.T) {
 		})
 	}
 }
+
+func TestInFlightPropertyDiscoveryCannotRestoreRetiredMetadata(t *testing.T) {
+	const item opcda.DAItemID = "PropertyOwner"
+	id := ItemNodeID(item)
+	version := opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 1}
+	runtime := &failedPopulationRuntime{
+		stubRuntime: stubRuntime{connectionGeneration: 1},
+		started:     make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	populator, space := newTestPopulator(t, runtime, DefaultPopulationLimits())
+	if err := space.PopulateBranch(nil, []opcda.BrowseEntry{{
+		Kind: opcda.BrowseEntryItem, Name: string(item), ItemID: itemID(string(item)),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	space.LearnFromRead(id, opcda.ReadResult{ItemID: item, CanonicalType: varType(opcda.VTI4), RegistrationVersion: version}, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- populator.EnsureItemProperties(ctx, item, channelEpoch) }()
+	select {
+	case <-runtime.started:
+	case <-ctx.Done():
+		t.Fatal("the property inventory call did not start")
+	}
+
+	space.retireItemRegistration(id, version)
+	close(runtime.release)
+	if err := <-done; err == nil || statusForPopulationError(err) != StatusBadOutOfService {
+		t.Errorf("the old property discovery returned %v, want Bad_OutOfService", err)
+	}
+	node, _ := space.Node(id)
+	if node.hasCurrentProperties(1) {
+		t.Error("the old property inventory was attached after retirement")
+	}
+	if err := populator.EnsureItemProperties(ctx, item, channelEpoch); err != nil {
+		t.Fatalf("a fresh property discovery returned %v", err)
+	}
+	if got := runtime.calls.Load(); got != 2 {
+		t.Errorf("property discovery called the source %d times, want 2", got)
+	}
+}

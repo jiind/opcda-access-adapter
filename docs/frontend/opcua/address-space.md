@@ -421,6 +421,11 @@ metadata unless a newer registration already supplied it. The node reports
 unknown metadata until DA supplies the replacement. A later explicit Read or
 Write can register the item again with the current type.
 
+A retired canonical type or a change to a different known type also retires
+the previously discovered properties and their derived attributes. A later
+item Browse discovers the current properties. If the item's metadata changes
+while discovery is in progress, that discovery returns `Bad_OutOfService`.
+
 Re-browsing a branch replaces its forward references, so the space reflects the
 source instead of accumulating nodes the source no longer has, while the
 inverse references that walk back up survive.

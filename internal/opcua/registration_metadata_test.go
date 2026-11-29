@@ -296,3 +296,93 @@ func TestInvalidHandleFromReadRetiresRegistrationMetadata(t *testing.T) {
 		t.Fatal("the next explicit Read did not learn the replacement registration")
 	}
 }
+
+func TestRetiredAnalogMetadataCannotAuthorizePercentDeadband(t *testing.T) {
+	const item opcda.DAItemID = "Test/Int32"
+	id := ItemNodeID(item)
+	rangeID := ItemPropertyNodeID(item, "EURange")
+	rights := &opcda.DAAccessRights{Raw: 3, Read: true, Write: true}
+	initial := opcda.ReadResult{
+		ItemID: item, CanonicalType: varType(opcda.VTI4), AccessRights: rights, HRESULTPresent: true,
+		RegistrationVersion: opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 2},
+		Value:               &opcda.DAValue{ItemID: item, VarType: opcda.VTI4, Value: int32(1), QualityRaw: QualityGood},
+	}
+	invalid := initial
+	invalid.HRESULT = OPCEInvalidHandle
+	invalid.Value = nil
+	replaced := initial
+	replaced.RegistrationVersion.Sequence++
+	replaced.CanonicalType = varType(opcda.VTBSTR)
+	replaced.Value = &opcda.DAValue{ItemID: item, VarType: opcda.VTBSTR, Value: "ready", QualityRaw: QualityGood}
+	for _, testCase := range []struct {
+		name   string
+		result opcda.ReadResult
+		status StatusCode
+	}{
+		{"invalid handle", invalid, StatusBadNodeIdUnknown},
+		{"different canonical type", replaced, StatusGood},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := context.Background()
+			runtime := &subscribingRuntime{stubRuntime: stubRuntime{connectionGeneration: 1}}
+			subscriptions, space := testSubscriptionService(t, runtime)
+			data := dataServiceWithOneDAItem(t, space, runtime)
+			read := func(result opcda.ReadResult, want StatusCode) {
+				t.Helper()
+				runtime.readResults = []opcda.ReadResult{result}
+				response, err := data.Read(ctx, readRequestFor(readValue(id)), channelEpoch)
+				if err != nil || len(response.Results) != 1 || response.Results[0].Status != want {
+					t.Fatalf("Read status = %v, error = %v, want %s", response.Results, err, want.Hex())
+				}
+			}
+			earlier := initial
+			earlier.RegistrationVersion.Sequence--
+			read(earlier, StatusGood)
+
+			available := []opcda.AvailableProperty{{ID: opcda.PropertyLowEU}, {ID: opcda.PropertyHighEU}}
+			if _, err := space.attachItemProperties(item, available, itemPropertyFacts{}, testNodeBudget, 1, nil); err != nil {
+				t.Fatal(err)
+			}
+			read(initial, StatusGood)
+			browse, err := NewBrowseService(space, DefaultBrowseLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := requireBrowseTarget(t, browseAt(t, browse, space.SourceFolderID(), 0), id)
+			if entry.TypeDefinition.NodeID.Numeric != NodeIDAnalogItemType {
+				t.Fatal("the initial item did not have its discovered AnalogItemType")
+			}
+			if _, exists := space.Node(rangeID); !exists {
+				t.Fatal("the initial item did not have its discovered EURange")
+			}
+
+			read(testCase.result, testCase.status)
+			response, err := subscriptions.CreateMonitoredItems(ctx, testSession, CreateMonitoredItemsRequest{
+				Header:             RequestHeader{AdditionalHeader: NullExtensionObject()},
+				SubscriptionID:     createSubscription(t, subscriptions),
+				TimestampsToReturn: TimestampsBoth,
+				ItemsToCreate: []MonitoredItemCreateRequest{{
+					ItemToMonitor:  readValue(id),
+					MonitoringMode: MonitoringModeReporting,
+					RequestedParameters: MonitoringParameters{
+						ClientHandle: 40, SamplingInterval: 250, QueueSize: 1,
+						Filter: dataChangeFilter(t, DataChangeTriggerStatusValue, DeadbandPercent, 5),
+					},
+				}},
+			}, channelEpoch)
+			if err != nil || len(response.Results) != 1 || response.Results[0].StatusCode != StatusBadDeadbandFilterInvalid {
+				t.Errorf("CreateMonitoredItems results = %v, error = %v, want Bad_DeadbandFilterInvalid", response.Results, err)
+			}
+			if len(runtime.subscribeRequests()) != 0 {
+				t.Error("the previous EURange authorized a new DA group")
+			}
+			entry = requireBrowseTarget(t, browseAt(t, browse, space.SourceFolderID(), 0), id)
+			if entry.TypeDefinition.NodeID.Numeric != NodeIDDataItemType {
+				t.Error("the parent Browse still reports the previous AnalogItemType")
+			}
+			if _, exists := space.Node(rangeID); exists {
+				t.Error("the previous EURange node is still published")
+			}
+		})
+	}
+}

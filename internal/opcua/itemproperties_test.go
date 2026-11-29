@@ -1133,7 +1133,7 @@ func TestScanRateBecomesMinimumSamplingInterval(t *testing.T) {
 
 	if _, err := space.attachItemProperties("Test/Float", nil, itemPropertyFacts{
 		scanRate: 250, scanRateKnown: true,
-	}, testNodeBudget, 0); err != nil {
+	}, testNodeBudget, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	response, err = service.Read(context.Background(), readRequestFor(target), time.Now())

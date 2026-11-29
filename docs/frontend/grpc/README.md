@@ -44,6 +44,10 @@ The messages use OPC DA vocabulary and preserve:
 - source access rights; and
 - method-level versus per-item failures.
 
+Read and Subscribe retain the type, raw Quality, and source timestamp when a
+successful DA sample carries a value the adapter cannot decode. The result
+reports the per-item adapter error.
+
 There is no Asset, Device entity, Metric, Point, Signal, normalization, tag
 mapping, routing, persistence, or multi-server contract.
 

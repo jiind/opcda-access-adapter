@@ -253,12 +253,39 @@ func TestOnDataChangePreservesFailedItemHRESULT(t *testing.T) {
 	if values[0].Value != nil || values[0].VarType != nil {
 		t.Fatal("a failed item carried an undefined value or its VARTYPE")
 	}
+	if _, present := ReadResult(values[0]).SourceSampleMetadata(); present {
+		t.Fatal("a failed item carried undefined sample metadata")
+	}
 	if values[0].CanonicalType == nil || *values[0].CanonicalType != VTI4 ||
 		values[0].AccessRights == nil || values[0].AccessRights.Raw != 1 {
 		t.Fatal("a failed item lost its registration metadata")
 	}
 	if values[1].Value == nil || values[1].VarType == nil || *values[1].VarType != VTEmpty {
 		t.Fatal("a successful VT_EMPTY item lost its defined value")
+	}
+}
+
+func TestOnDataChangeRetainsMetadataForAnUndecodedSample(t *testing.T) {
+	fixture := newDataChangeFixture(t)
+	fixture.variants[0].VT = uint16(VTDate)
+	fixture.qualities[0] = 0xA1C0
+	fixture.errors[0] = int32(SFalse)
+	if result := fixture.call(t, 2, 1); result != sOK {
+		t.Fatalf("OnDataChange = 0x%X, want S_OK", result)
+	}
+	values := fixture.subscription.Drain()
+	if len(values) != 1 {
+		t.Fatalf("drained %d values, want 1", len(values))
+	}
+	result := ReadResult(values[0])
+	if result.ItemID != "Random.Int4" || result.Value != nil || result.VarType == nil || *result.VarType != VTDate ||
+		!result.HRESULTPresent || result.HRESULT != SFalse || result.ErrorCode != string(CodeUnsupportedVarType) {
+		t.Fatal("the undecoded sample did not retain its type, HRESULT, and decode error")
+	}
+	stamp, _ := fixture.timestamps[0].toTime()
+	metadata, present := result.SourceSampleMetadata()
+	if !present || metadata.QualityRaw != 0xA1C0 || !metadata.TimestampPresent || !metadata.Timestamp.Equal(stamp) {
+		t.Fatal("decode error lost the callback sample Quality or timestamp")
 	}
 }
 

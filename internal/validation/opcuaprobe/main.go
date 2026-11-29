@@ -234,7 +234,7 @@ func run(ctx context.Context, address, endpointURL, helloURL, policyURI string, 
 		}
 	}
 	if arrayFixture {
-		if err := c.validateFixtureDeniedRead(token, session); err != nil {
+		if err := c.validateFixtureReadErrors(token, session); err != nil {
 			return err
 		}
 		if err := c.validateFixtureArrays(token, session, items, writeEnabled); err != nil {
@@ -1621,7 +1621,7 @@ func (c *client) validateItemProperties(token opcua.ChannelSecurityToken, sessio
 	return fmt.Sprintf("%s unnamed=%d described=%d", summary, unnamed, described), nil
 }
 
-func (c *client) validateFixtureDeniedRead(token opcua.ChannelSecurityToken, session opcua.NodeID) error {
+func (c *client) validateFixtureReadErrors(token opcua.ChannelSecurityToken, session opcua.NodeID) error {
 	item := opcua.ItemNodeID("ValidationAccess/WriteOnly")
 	value, err := c.readDataValue(token, session, item, opcua.AttributeValue, opcua.TimestampsSource, 6500)
 	if err != nil {
@@ -1631,6 +1631,17 @@ func (c *client) validateFixtureDeniedRead(token opcua.ChannelSecurityToken, ses
 		return fmt.Errorf("source Read denial did not return Bad_NotReadable with an absent value and source timestamp")
 	}
 	fmt.Println("OPCUA_DA_READ_FAILURE_PASS status=Bad_NotReadable valueAbsent=true sourceTimestampAbsent=true valuesLogged=false")
+
+	item = opcua.ItemNodeID("ValidationAccess/Date")
+	value, err = c.readDataValue(token, session, item, opcua.AttributeValue, opcua.TimestampsSource, 6501)
+	if err != nil {
+		return err
+	}
+	wantTimestamp := time.Date(2026, time.June, 14, 4, 5, 6, 0, time.UTC)
+	if value.Status != opcua.StatusBadInternalError || !value.Value.IsNull() || !value.SourceTimestamp.Equal(wantTimestamp) {
+		return fmt.Errorf("undecoded Date did not return its source timestamp with the adapter's bad status")
+	}
+	fmt.Println("OPCUA_DA_UNDECODED_SAMPLE_PASS type=VT_DATE timestampPreserved=true valuesLogged=false")
 	return nil
 }
 

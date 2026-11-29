@@ -434,28 +434,8 @@ func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItem
 		results[resultIndex].CanonicalType = &canonicalType
 		results[resultIndex].AccessRights = &rights
 		if itemHR.Succeeded() {
-			valueType := DAVarType(states[readIndex].Value.VT)
-			results[resultIndex].VarType = &valueType
-			value, decodeErr := decodeVariant(&states[readIndex].Value, limits)
-			if decodeErr != nil {
-				if adapterErr, ok := AsAdapterError(decodeErr); ok {
-					results[resultIndex].ErrorCode = string(adapterErr.Code)
-				} else {
-					results[resultIndex].ErrorCode = string(CodeInvalidValue)
-				}
-			} else {
-				timestamp, present := states[readIndex].Timestamp.toTime()
-				results[resultIndex].Value = &DAValue{
-					ItemID:           itemIDs[resultIndex],
-					VarType:          valueType,
-					Value:            value,
-					QualityRaw:       states[readIndex].Quality,
-					Timestamp:        timestamp,
-					TimestampPresent: present,
-					HRESULT:          itemHR,
-					AccessRights:     &rights,
-				}
-			}
+			state := &states[readIndex]
+			results[resultIndex].decodeSample(&state.Value, state.Quality, state.Timestamp, limits)
 		}
 		if err := variantClear(&states[readIndex].Value); err != nil && cleanupErr == nil {
 			cleanupErr = err
@@ -465,6 +445,35 @@ func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItem
 		return nil, fmt.Errorf("clear IOPCSyncIO::Read values: %w", cleanupErr)
 	}
 	return results, nil
+}
+
+// decodeSample is called only after a successful item HRESULT. That HRESULT
+// defines the sample Quality and timestamp even when we cannot decode its value.
+func (result *ReadResult) decodeSample(value *variant, quality uint16, stamp filetime, limits ArrayLimits) {
+	valueType := DAVarType(value.VT)
+	result.VarType = &valueType
+	timestamp, present := stamp.toTime()
+	decoded, err := decodeVariant(value, limits)
+	if err != nil {
+		result.UndecodedSample = &DASampleMetadata{
+			QualityRaw: quality, Timestamp: timestamp, TimestampPresent: present,
+		}
+		result.ErrorCode = string(CodeInvalidValue)
+		if adapterErr, ok := AsAdapterError(err); ok {
+			result.ErrorCode = string(adapterErr.Code)
+		}
+		return
+	}
+	result.Value = &DAValue{
+		ItemID:           result.ItemID,
+		VarType:          valueType,
+		Value:            decoded,
+		QualityRaw:       quality,
+		Timestamp:        timestamp,
+		TimestampPresent: present,
+		HRESULT:          result.HRESULT,
+		AccessRights:     result.AccessRights,
+	}
 }
 
 func decodeVariant(value *variant, limits ArrayLimits) (any, error) {

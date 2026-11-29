@@ -2010,16 +2010,7 @@ func (subscription *uaSubscription) daRevisedInterval() float64 {
 // same Part 8 rules a Read uses, so a subscribed value and a read value cannot
 // disagree.
 func dataValueForSubscription(value opcda.SubscriptionValue, timestamps TimestampsToReturn, now time.Time) DataValue {
-	return dataValueForRead(opcda.ReadResult{
-		ItemID:         value.ItemID,
-		Value:          value.Value,
-		VarType:        value.VarType,
-		CanonicalType:  value.CanonicalType,
-		AccessRights:   value.AccessRights,
-		HRESULT:        value.HRESULT,
-		HRESULTPresent: value.HRESULTPresent,
-		ErrorCode:      value.ErrorCode,
-	}, timestamps, now)
+	return dataValueForRead(opcda.ReadResult(value), timestamps, now)
 }
 
 // buildMessage records which ready subscription answered this request.

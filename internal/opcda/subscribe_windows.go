@@ -299,7 +299,7 @@ func dataCallbackOnDataChange(
 		itemHR := HRESULT(errorCodes[index])
 		canonicalType := registration.CanonicalType
 		rights := registration.AccessRights
-		entry := SubscriptionValue{
+		entry := ReadResult{
 			ItemID:         registration.ItemID,
 			CanonicalType:  &canonicalType,
 			AccessRights:   &rights,
@@ -307,31 +307,10 @@ func dataCallbackOnDataChange(
 			HRESULTPresent: true,
 		}
 		if itemHR.Succeeded() {
-			valueType := DAVarType(variants[index].VT)
-			entry.VarType = &valueType
-			decoded, decodeErr := decodeVariant(&variants[index], subscription.arrayLimits)
-			if decodeErr != nil {
-				if adapterErr, ok := AsAdapterError(decodeErr); ok {
-					entry.ErrorCode = string(adapterErr.Code)
-				} else {
-					entry.ErrorCode = string(CodeInvalidValue)
-				}
-			} else {
-				timestamp, present := stamps[index].toTime()
-				entry.Value = &DAValue{
-					ItemID:           registration.ItemID,
-					VarType:          valueType,
-					Value:            decoded,
-					QualityRaw:       qualityCodes[index],
-					Timestamp:        timestamp,
-					TimestampPresent: present,
-					HRESULT:          itemHR,
-					AccessRights:     &rights,
-				}
-			}
+			entry.decodeSample(&variants[index], qualityCodes[index], stamps[index], subscription.arrayLimits)
 		}
 		acceptedHandles = append(acceptedHandles, handle)
-		accepted = append(accepted, entry)
+		accepted = append(accepted, SubscriptionValue(entry))
 	}
 	// The VARIANT array stays owned by the server; the callback must not clear
 	// or free it.

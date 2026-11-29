@@ -140,17 +140,23 @@ func TestClientDiscoversOnlyDANativeTools(t *testing.T) {
 
 // TestReadPreservesExactMetadataAndPartialFailures는 실제 MCP 결과에서 DA 정보를 확인한다.
 func TestReadPreservesExactMetadataAndPartialFailures(t *testing.T) {
+	dateType := opcda.VTDate
+	timestamp := time.Unix(1, 0).UTC()
 	runtime := &testRuntime{read: func(_ context.Context, request opcda.ReadRequest) ([]opcda.ReadResult, error) {
-		if request.Source != opcda.DADataSourceDevice || request.Items[0] != " Exact.ID " || request.Items[1] != "missing" {
+		if request.Source != opcda.DADataSourceDevice || len(request.Items) != 3 ||
+			request.Items[0] != " Exact.ID " || request.Items[1] != "missing" || request.Items[2] != "Date" {
 			t.Error("Read request was normalised or reordered")
 		}
 		return []opcda.ReadResult{
 			readValue(" Exact.ID ", opcda.VTUI8, uint64(math.MaxUint64)),
 			{ItemID: "missing", HRESULT: opcda.HRESULT(-1073479673), HRESULTPresent: true},
+			{ItemID: "Date", VarType: &dateType, HRESULT: opcda.SFalse, HRESULTPresent: true,
+				ErrorCode:       string(opcda.CodeUnsupportedVarType),
+				UndecodedSample: &opcda.DASampleMetadata{QualityRaw: 0xA1C0, Timestamp: timestamp, TimestampPresent: true}},
 		}, nil
 	}}
 	session, _, ctx := testSession(t, runtime)
-	response, raw := callTool(t, ctx, session, "da_read", `{"items":[{"itemId":" Exact.ID "},{"itemId":"missing"}]}`)
+	response, raw := callTool(t, ctx, session, "da_read", `{"items":[{"itemId":" Exact.ID "},{"itemId":"missing"},{"itemId":"Date"}]}`)
 	if response.IsError {
 		t.Fatalf("Read failed: %s", raw)
 	}
@@ -158,19 +164,29 @@ func TestReadPreservesExactMetadataAndPartialFailures(t *testing.T) {
 		Results []struct {
 			ItemID           string             `json:"itemId"`
 			OK               bool               `json:"ok"`
-			Value            string             `json:"value"`
-			Quality          uint16             `json:"quality"`
+			Value            json.RawMessage    `json:"value"`
+			Quality          *uint16            `json:"quality"`
 			Timestamp        *string            `json:"timestamp"`
 			TimestampPresent bool               `json:"timestampPresent"`
 			HRESULT          opcda.HRESULTValue `json:"hresult"`
+			ErrorCode        string             `json:"errorCode"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	first, second := decoded.Results[0], decoded.Results[1]
-	if first.Value != "18446744073709551615" || first.ItemID != " Exact.ID " || first.Quality != 32 || first.TimestampPresent || first.Timestamp != nil || !first.OK || second.OK || second.HRESULT.Hex != "0xC0040007" {
+	if len(decoded.Results) != 3 {
+		t.Fatalf("Read returned %d results, want 3", len(decoded.Results))
+	}
+	first, second, third := decoded.Results[0], decoded.Results[1], decoded.Results[2]
+	if string(first.Value) != `"18446744073709551615"` || first.ItemID != " Exact.ID " || first.Quality == nil || *first.Quality != 32 ||
+		first.TimestampPresent || first.Timestamp != nil || !first.OK || second.OK || second.Quality != nil || second.HRESULT.Hex != "0xC0040007" {
 		t.Fatalf("source semantics changed: %s", raw)
+	}
+	if third.OK || third.ItemID != "Date" || len(third.Value) != 0 || third.HRESULT.Value != int32(opcda.SFalse) ||
+		third.ErrorCode != string(opcda.CodeUnsupportedVarType) || third.Quality == nil || *third.Quality != 0xA1C0 ||
+		!third.TimestampPresent || third.Timestamp == nil || *third.Timestamp != "1970-01-01T00:00:01Z" {
+		t.Fatal("undecoded item lost its error or source metadata")
 	}
 }
 

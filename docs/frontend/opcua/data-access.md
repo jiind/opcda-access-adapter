@@ -134,12 +134,11 @@ is widened or narrowed, and a mismatched width is still refused — but the thre
 VARTYPEs are not borrowing anything: the core already read them into the type
 being reported.
 
-**VT_DATE and VT_DECIMAL keep their Table A.2 rows and are unreachable.** The DA
-core decodes neither, so a source reporting one gets `UNSUPPORTED_VARTYPE`
-before the UA layer sees a value. The rows are a faithful transcription and stay;
-the limitation is the decoder's. The interop suite deliberately does **not**
-script a VT_DATE item, because a client check passing over a path no source can
-reach is the one thing a conformance run must not report.
+The Table A.2 entries for `VT_DATE` and `VT_DECIMAL` describe the standard
+mappings. The DA decoder reports `UNSUPPORTED_VARTYPE` for these types. UA
+returns a bad status with a null value and retains the timestamp from a
+successful DA sample when the client requests it.
+[Fixture check](../../validation/compatibility.md#da-sample-metadata-when-value-decoding-fails)
 
 ## Quality
 

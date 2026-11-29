@@ -674,17 +674,10 @@ func (r *windowsRuntime) Subscribe(ctx context.Context, request SubscribeRequest
 	defer cancel()
 	accepted := make(chan *daSubscription)
 	failures := make(chan error, 1)
-	deadline := func() error {
-		return &AdapterError{
-			Code:    CodeRuntimeDeadline,
-			Message: "Subscribe deadline exceeded",
-			Cause:   ctx.Err(),
-		}
-	}
 	command := daThreadCommand{
 		context: ctx,
 		name:    "Subscribe",
-		skipped: func() { failures <- deadline() },
+		skipped: func() { failures <- subscribeDeadline(ctx) },
 		run: func(session *daThreadSession) {
 			if session.server == nil || session.subscriptions == nil {
 				failures <- NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is not connected")
@@ -722,19 +715,36 @@ func (r *windowsRuntime) Subscribe(ctx context.Context, request SubscribeRequest
 	if err := r.enqueue(ctx, command); err != nil {
 		return nil, err
 	}
+	return waitForDAThreadSubscription(ctx, r.stopped, accepted, failures)
+}
+
+func subscribeDeadline(ctx context.Context) error {
+	return &AdapterError{
+		Code:    CodeRuntimeDeadline,
+		Message: "Subscribe deadline exceeded",
+		Cause:   ctx.Err(),
+	}
+}
+
+func waitForDAThreadSubscription(ctx context.Context, stopped <-chan struct{}, accepted <-chan *daSubscription, failures <-chan error) (Subscription, error) {
 	select {
 	case subscription := <-accepted:
 		return subscription, nil
 	case err := <-failures:
 		return nil, err
-	case <-r.stopped:
-		return nil, NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime stopped before Subscribe completed")
+	case <-stopped:
+		select {
+		case err := <-failures:
+			return nil, err
+		default:
+			return nil, NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime stopped before Subscribe completed")
+		}
 	case <-ctx.Done():
 		select {
 		case err := <-failures:
 			return nil, err
 		default:
-			return nil, deadline()
+			return nil, subscribeDeadline(ctx)
 		}
 	}
 }

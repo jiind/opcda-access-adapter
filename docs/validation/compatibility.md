@@ -1504,6 +1504,17 @@ The corrected revision passed the Windows regression and the full OPC
 Foundation DA 2.05a fixture on 386 and amd64.
 [Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46274628479) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46274628493)
 
+### DA Subscribe response after runtime shutdown
+
+The Windows regression makes a buffered DA setup error and the stopped
+signal ready together. The caller receives the exact source error and
+HRESULT on every selection. With no published result, the caller returns
+`RUNTIME_UNAVAILABLE`.
+
+Before the correction, both architectures returned a runtime-unavailable
+error while the DA setup error was already buffered.
+[Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46275996059) · [Correction verification](https://github.com/jiind/opcda-access-adapter/pull/325)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

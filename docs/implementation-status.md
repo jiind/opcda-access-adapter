@@ -137,6 +137,11 @@ DA shutdown retires the Windows wake event before it completes. A delayed
 wake request after retirement proceeds to the caller's completion wait.
 [Wake event lifecycle](validation/compatibility.md#da-wake-event-during-runtime-shutdown)
 
+Subscribe returns an already published DA setup failure when shutdown
+completes before the caller receives it. A request with no setup response
+returns `RUNTIME_UNAVAILABLE`.
+[Subscribe shutdown response regression](validation/compatibility.md#da-subscribe-response-after-runtime-shutdown)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

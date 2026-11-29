@@ -90,6 +90,9 @@ When the DA thread finishes stopping, callers awaiting Browse, Read, Write,
 or property responses receive any result already published by the thread.
 A request that stopped before dispatch returns `RUNTIME_UNAVAILABLE`.
 
+A Subscribe caller also receives an already published setup failure when
+the DA thread stops.
+
 Starting a connection attempt and publishing its successful result both
 check the runtime state under the status lock. Shutdown and watchdog
 degradation prevent an attempt from publishing connected capabilities.

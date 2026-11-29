@@ -733,7 +733,12 @@ func waitForDAThreadSubscription(ctx context.Context, stopped <-chan struct{}, a
 	case err := <-failures:
 		return nil, err
 	case <-stopped:
-		return nil, NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime stopped before Subscribe completed")
+		select {
+		case err := <-failures:
+			return nil, err
+		default:
+			return nil, NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime stopped before Subscribe completed")
+		}
 	case <-ctx.Done():
 		select {
 		case err := <-failures:

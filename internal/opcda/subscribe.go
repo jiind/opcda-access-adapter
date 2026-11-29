@@ -200,8 +200,8 @@ func (pending *pendingUpdates) invalidate(err error) {
 	pending.err = err
 	pending.order = nil
 	pending.latest = nil
-	pending.mu.Unlock()
 	close(pending.done)
+	pending.mu.Unlock()
 }
 
 func (pending *pendingUpdates) failure() error {

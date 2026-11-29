@@ -121,6 +121,10 @@ Invalidation discards pending values. Reconnect advances the generation, and
 each client must subscribe explicitly on the new connection. Slow consumers
 continue to use their existing DA group while its connection is live.
 
+Watchdog degradation and shutdown also invalidate the live subscription
+handles and discard their pending values while the DA thread is occupied.
+The DA thread remains responsible for releasing COM resources.
+
 During teardown, the DA thread detaches the callback target before `Unadvise`
 and releases the group and its COM interfaces. COM may still hold a reference
 to the callback object. The registry keeps its pin alive until the last

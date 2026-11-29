@@ -92,7 +92,7 @@ func TestSubscribeHandoffReleasesGroupWhenCallerLeaves(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	checked := &subscribeHandoffTestContext{Context: ctx, checked: make(chan struct{})}
-	runtime := &windowsRuntime{}
+	runtime := &windowsRuntime{status: RuntimeStatus{State: RuntimeStateConnected}}
 	session := &daThreadSession{subscriptions: make(map[SubscriptionID]*daSubscription)}
 	subscription := &daSubscription{id: "sub-1-1", pending: newPendingUpdates(0)}
 	accepted := make(chan *daSubscription)
@@ -196,13 +196,13 @@ func TestWindowsRuntimeQueueBackpressureAndDegradedFailFast(t *testing.T) {
 	}
 }
 
-type unsubscribeTestContext struct {
+type waitingTestContext struct {
 	context.Context
 	waiting chan struct{}
 	once    sync.Once
 }
 
-func (ctx *unsubscribeTestContext) Done() <-chan struct{} {
+func (ctx *waitingTestContext) Done() <-chan struct{} {
 	ctx.once.Do(func() { close(ctx.waiting) })
 	return ctx.Context.Done()
 }
@@ -243,7 +243,7 @@ func TestUnsubscribeReleasesGroupAfterCallerStopsWaitingWithFullCommandQueue(t *
 
 	releaseCtx, stopWaiting := context.WithCancel(ctx)
 	defer stopWaiting()
-	waiting := &unsubscribeTestContext{Context: releaseCtx, waiting: make(chan struct{})}
+	waiting := &waitingTestContext{Context: releaseCtx, waiting: make(chan struct{})}
 	response := make(chan error, 1)
 	go func() { response <- runtime.Unsubscribe(waiting, subscription.id) }()
 	select {
@@ -511,5 +511,65 @@ func TestTerminatingRuntimeInvalidatesSubscriptionsBeforeDAThreadCleanup(t *test
 				}
 			}
 		})
+	}
+}
+
+func TestSubscribeHandoffRejectsGroupAfterRuntimeDegrades(t *testing.T) {
+	daRuntime := &windowsRuntime{status: RuntimeStatus{State: RuntimeStateConnected}}
+	session := &daThreadSession{}
+	session.beginConnectionGeneration(1)
+	daRuntime.markDegraded("fixture watchdog expired before handoff")
+	group := &daSubscription{id: "sub-1-1", pending: newPendingUpdates(0)}
+	accepted := make(chan *daSubscription, 1)
+	err := daRuntime.handoffSubscription(context.Background(), session, group, accepted)
+	if !hasCode(err, CodeSubscriptionInvalidated) {
+		t.Errorf("handoff error = %v, want SUBSCRIPTION_INVALIDATED", err)
+	}
+	if len(accepted) != 0 || len(session.subscriptions) != 0 || daRuntime.Status(context.Background()).SubscriptionCount != 0 {
+		t.Fatal("handoff published a group after degradation")
+	}
+	select {
+	case <-group.Done():
+	default:
+		t.Error("the additional group remained live")
+	}
+	if _, exists := daRuntime.subscriptionReleases.Load(group.id); exists {
+		t.Error("the additional group still has a release slot")
+	}
+}
+
+func TestSubscribeHandoffReleasesAnUnacceptedGroupWhenRuntimeDegrades(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	waiting := &waitingTestContext{Context: ctx, waiting: make(chan struct{})}
+	daRuntime := &windowsRuntime{status: RuntimeStatus{State: RuntimeStateConnected}}
+	session := &daThreadSession{}
+	session.beginConnectionGeneration(1)
+	group := &daSubscription{id: "sub-1-1", pending: newPendingUpdates(0)}
+	result := make(chan error, 1)
+	go func() {
+		result <- daRuntime.handoffSubscription(waiting, session, group, make(chan *daSubscription))
+	}()
+	select {
+	case <-waiting.waiting:
+	case <-ctx.Done():
+		t.Fatal("handoff did not start waiting for the subscriber")
+	}
+	daRuntime.markDegraded("fixture watchdog expired during handoff")
+	select {
+	case err := <-result:
+		if !hasCode(err, CodeSubscriptionInvalidated) {
+			t.Errorf("handoff error = %v, want SUBSCRIPTION_INVALIDATED", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("handoff kept the DA thread waiting after invalidation")
+	}
+	if len(session.subscriptions) != 0 {
+		t.Error("the unaccepted group remained active")
+	}
+	select {
+	case <-group.release.finished:
+	default:
+		t.Error("the unaccepted group did not finish release")
 	}
 }

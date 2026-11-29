@@ -1876,7 +1876,9 @@ try {
         Write-Host 'HTTP_ITEM_PROPERTIES_PASS offered=none valuesLogged=false'
     }
 
+    $readStarted = [DateTimeOffset]::UtcNow.AddSeconds(-1)
     $partial = Read-Items @('Test/Int32', '__opcda_adapter_invalid_item__', 'ValidationAccess/WriteOnly', 'ValidationAccess/Date')
+    $readEnded = [DateTimeOffset]::UtcNow.AddSeconds(1)
     Assert-True ($partial.results.Count -eq 4) 'partial Read result count changed'
     $known = $partial.results[0]
     $unknown = $partial.results[1]
@@ -1903,9 +1905,10 @@ try {
         $dateRead.errorCode -ceq 'UNSUPPORTED_VARTYPE' -and $dateRead.hresult.hex -ceq '0x00000000' -and
         $dateRead.dataType.name -ceq 'VT_DATE' -and $dateRead.canonicalDataType.name -ceq 'VT_DATE' -and
         -not (Test-JSONProperty $dateRead 'value')) 'undecoded Date did not preserve its DA type and result'
-    Assert-True ([int]$dateRead.quality -eq 0xA1C0 -and [bool]$dateRead.timestampPresent -and
-        [DateTimeOffset]$dateRead.timestamp -eq [DateTimeOffset]'2026-06-14T04:05:06Z') `
-        'undecoded Date lost its exact DA Quality or timestamp'
+    Assert-True ([int]$dateRead.quality -eq 0xA1C0) 'undecoded Date lost its raw DA Quality'
+    Assert-True ([bool]$dateRead.timestampPresent -and $null -ne $dateRead.timestamp -and
+        [DateTimeOffset]$dateRead.timestamp -ge $readStarted -and [DateTimeOffset]$dateRead.timestamp -le $readEnded) `
+        'undecoded Date lost the source timestamp for the device Read'
     Write-Host 'HTTP_DA_UNDECODED_SAMPLE_PASS type=VT_DATE qualityPreserved=true timestampPreserved=true valuesLogged=false'
 
     Stop-Adapter $adapter

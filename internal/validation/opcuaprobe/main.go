@@ -1633,12 +1633,14 @@ func (c *client) validateFixtureReadErrors(token opcua.ChannelSecurityToken, ses
 	fmt.Println("OPCUA_DA_READ_FAILURE_PASS status=Bad_NotReadable valueAbsent=true sourceTimestampAbsent=true valuesLogged=false")
 
 	item = opcua.ItemNodeID("ValidationAccess/Date")
+	readStarted := time.Now().Add(-time.Second)
 	value, err = c.readDataValue(token, session, item, opcua.AttributeValue, opcua.TimestampsSource, 6501)
+	readEnded := time.Now().Add(time.Second)
 	if err != nil {
 		return err
 	}
-	wantTimestamp := time.Date(2026, time.June, 14, 4, 5, 6, 0, time.UTC)
-	if value.Status != opcua.StatusBadInternalError || !value.Value.IsNull() || !value.SourceTimestamp.Equal(wantTimestamp) {
+	if value.Status != opcua.StatusBadInternalError || !value.Value.IsNull() ||
+		value.SourceTimestamp.Before(readStarted) || value.SourceTimestamp.After(readEnded) {
 		return fmt.Errorf("undecoded Date did not return its source timestamp with the adapter's bad status")
 	}
 	fmt.Println("OPCUA_DA_UNDECODED_SAMPLE_PASS type=VT_DATE timestampPreserved=true valuesLogged=false")

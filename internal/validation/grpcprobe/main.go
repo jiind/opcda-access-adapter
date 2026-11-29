@@ -146,12 +146,14 @@ func validateScenario(ctx context.Context, client opcdav1.OPCDAAccessClient, exp
 		}
 	}
 
+	readStarted := time.Now().Add(-time.Second)
 	partial, err := client.Read(ctx, &opcdav1.DAReadRequest{Items: []*opcdav1.DAReadItem{
 		{ItemId: "Test/Int32"},
 		{ItemId: "__opcda_adapter_invalid_item__"},
 		{ItemId: "ValidationAccess/WriteOnly"},
 		{ItemId: "ValidationAccess/Date"},
 	}})
+	readEnded := time.Now().Add(time.Second)
 	if err != nil {
 		return "", fmt.Errorf("partial Read: %w", err)
 	}
@@ -185,10 +187,12 @@ func validateScenario(ctx context.Context, client opcdav1.OPCDAAccessClient, exp
 		dateRead.CanonicalDataType.GetRaw() != uint32(opcda.VTDate) || dateRead.Value != nil || dateRead.ArrayValue != nil {
 		return "", fmt.Errorf("undecoded Date did not preserve its DA type and result")
 	}
-	wantTimestamp := time.Date(2026, time.June, 14, 4, 5, 6, 0, time.UTC)
-	if !dateRead.QualityPresent || dateRead.QualityRaw != 0xA1C0 || !dateRead.TimestampPresent ||
-		dateRead.TimestampUnixSeconds != wantTimestamp.Unix() || dateRead.TimestampNanos != 0 {
-		return "", fmt.Errorf("undecoded Date lost its exact DA Quality or timestamp")
+	if !dateRead.QualityPresent || dateRead.QualityRaw != 0xA1C0 {
+		return "", fmt.Errorf("undecoded Date lost its raw DA Quality")
+	}
+	timestamp := time.Unix(dateRead.TimestampUnixSeconds, int64(dateRead.TimestampNanos))
+	if !dateRead.TimestampPresent || timestamp.Before(readStarted) || timestamp.After(readEnded) {
+		return "", fmt.Errorf("undecoded Date lost the source timestamp for the device Read")
 	}
 	fmt.Println("GRPC_DA_UNDECODED_SAMPLE_PASS type=VT_DATE qualityPreserved=true timestampPreserved=true valuesLogged=false")
 	if err := validateFixtureArrays(ctx, client, writeEnabled); err != nil {

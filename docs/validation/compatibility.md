@@ -59,7 +59,7 @@ artifact hashes.
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
 | Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #308 head `3248f05b8e3d0bc6285617cb6a6822715b1347a2`, checked out as PR merge `4357bae`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083543/job/141259217409), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083543/job/141259217114) |
-| PR #308 CI | PR head above. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the native Windows COM reentry tests. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083208), [merged main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235438526) |
+| PR #308 and main CI | PR head above and main `b7b033f1ab02e86504e00701c70c59d48c8e041f`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed for each revision, including the native Windows COM reentry tests. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083208), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235438526) |
 
 ### Graybox on the Windows laptop
 
@@ -1258,12 +1258,12 @@ confirmed that a successful `VT_EMPTY` item keeps its type.
 ### DA sample metadata when value decoding fails
 
 The real-DA fixture provides a read-only `VT_DATE` item with Quality
-`0xA1C0` and a fixed source timestamp. The HTTP and gRPC checks require
-`UNSUPPORTED_VARTYPE`, the actual and canonical types, `S_OK`, all bits of
-Quality, and the original timestamp. The OPC UA check requires a null value,
-`Bad_InternalError`, and the same source timestamp. The Windows callback
-regression checks an undecoded sample with `S_FALSE`. The gRPC streaming and
-MCP Read tests exercise their client-facing encodings.
+`0xA1C0`. The HTTP and gRPC checks require `UNSUPPORTED_VARTYPE`, the actual
+and canonical types, `S_OK`, and all bits of Quality. The OPC UA check
+requires a null value and `Bad_InternalError`. In all three checks the source
+timestamp must fall within the device Read window. The Windows callback
+regression checks exact timestamp retention with `S_FALSE`. The gRPC
+streaming and MCP Read tests exercise their client-facing encodings.
 [OPC UA timestamp mapping](https://reference.opcfoundation.org/specs/OPC-10000-8/a-3-2-4)
 
 ### Invalid cached item handles

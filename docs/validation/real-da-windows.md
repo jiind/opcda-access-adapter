@@ -24,8 +24,8 @@ recorded in [ADR-0006](../design/adr/0006-real-da-validation-fixture.md).
   HRESULT;
 - ordered partial batch failure with `OPC_E_UNKNOWNITEMID`;
 - explicit error for an unsupported `VT_DATE` sample, with successful source
-  HRESULT, raw Quality, and exact timestamp retained in HTTP and gRPC, and
-  the original source timestamp retained in OPC UA;
+  HRESULT, raw Quality, and source timestamp retained in HTTP and gRPC, and
+  the source timestamp retained in OPC UA;
 - default-disabled Write, strict VARTYPE mismatch, typed source Write, and a
   source-denied Write to a read-only item;
 - one-dimensional zero-based Int32 and BSTR SAFEARRAY Read, Write, and

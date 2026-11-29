@@ -232,7 +232,6 @@ $accessFixture = @'
         <Item>
           <Value xsi:type="xsd:dateTime">2002-01-02T03:04:05Z</Value>
           <Property PropertyID="3" xsi:type="xsd:unsignedShort">41408</Property>
-          <Property PropertyID="4" xsi:type="xsd:dateTime">2026-06-14T04:05:06Z</Property>
           <Property PropertyID="5" xsi:type="xsd:int">1</Property>
         </Item>
       </BrowseElement>

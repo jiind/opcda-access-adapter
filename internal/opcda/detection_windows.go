@@ -111,7 +111,7 @@ func enumerateLocalDA20Registrations(ctx context.Context, limits LocalDetectionL
 	defer information.release()
 
 	var enumerator *iEnumGUID
-	callResult, _, _ := syscall.SyscallN(
+	callResult := callCOM(
 		information.VTable.EnumClassesOfCategories,
 		uintptr(unsafe.Pointer(information)),
 		1,
@@ -131,14 +131,19 @@ func enumerateLocalDA20Registrations(ctx context.Context, limits LocalDetectionL
 	defer enumerator.release()
 
 	servers := make([]DetectedLocalServer, 0, min(limits.MaxServers, 32))
+	var (
+		clsid   guid
+		fetched uint32
+		pin     runtime.Pinner
+	)
+	pin.Pin(&clsid)
+	pin.Pin(&fetched)
+	defer pin.Unpin()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var (
-			clsid   guid
-			fetched uint32
-		)
+		clsid, fetched = guid{}, 0
 		nextResult, _, _ := syscall.SyscallN(
 			enumerator.VTable.Next,
 			uintptr(unsafe.Pointer(enumerator)),

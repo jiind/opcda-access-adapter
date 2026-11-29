@@ -37,7 +37,7 @@ func (properties *iopcItemProperties) release() uint32 {
 // source has no properties to offer and every property path answers so.
 func queryPropertiesInterface(server *iopcServer) (*iopcItemProperties, bool, error) {
 	var properties *iopcItemProperties
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		server.VTable.QueryInterface,
 		uintptr(unsafe.Pointer(server)),
 		uintptr(unsafe.Pointer(&iidIOPCItemProperties)),
@@ -83,7 +83,7 @@ func (session *daThreadSession) queryAvailableProperties(itemID string, limits L
 	var identifiers *uint32
 	var descriptions **uint16
 	var varTypes *uint16
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		session.properties.VTable.QueryAvailableProperties,
 		uintptr(unsafe.Pointer(session.properties)),
 		uintptr(unsafe.Pointer(wide)),
@@ -177,13 +177,9 @@ func (session *daThreadSession) getItemProperties(request ItemPropertiesRequest,
 		identifiers[index] = uint32(property)
 	}
 
-	var pinner runtime.Pinner
-	defer pinner.Unpin()
-	pinner.Pin(&identifiers[0])
-
 	var data *variant
 	var errors *HRESULT
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		session.properties.VTable.GetItemProperties,
 		uintptr(unsafe.Pointer(session.properties)),
 		uintptr(unsafe.Pointer(wide)),
@@ -269,13 +265,9 @@ func (session *daThreadSession) lookupItemIDs(request ItemPropertiesRequest, lim
 		identifiers[index] = uint32(property)
 	}
 
-	var pinner runtime.Pinner
-	defer pinner.Unpin()
-	pinner.Pin(&identifiers[0])
-
 	var newItemIDs **uint16
 	var errors *HRESULT
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		session.properties.VTable.LookupItemIDs,
 		uintptr(unsafe.Pointer(session.properties)),
 		uintptr(unsafe.Pointer(wide)),

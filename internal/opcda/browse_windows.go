@@ -69,7 +69,7 @@ func (enumerator *iEnumString) release() uint32 {
 
 func queryBrowseInterface(server *iopcServer) (*iopcBrowseServerAddressSpace, bool, error) {
 	var browse *iopcBrowseServerAddressSpace
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		server.VTable.QueryInterface,
 		uintptr(unsafe.Pointer(server)),
 		uintptr(unsafe.Pointer(&iidIOPCBrowseServerAddressSpace)),
@@ -91,7 +91,7 @@ func queryBrowseInterface(server *iopcServer) (*iopcBrowseServerAddressSpace, bo
 
 func (browse *iopcBrowseServerAddressSpace) queryOrganization() (uint32, error) {
 	var organization uint32
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		browse.VTable.QueryOrganization,
 		uintptr(unsafe.Pointer(browse)),
 		uintptr(unsafe.Pointer(&organization)),
@@ -111,7 +111,7 @@ func (browse *iopcBrowseServerAddressSpace) changePosition(direction uint32, val
 	if err != nil {
 		return NewAdapterError(CodeInvalidRequest, "browse path contains NUL")
 	}
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		browse.VTable.ChangeBrowsePosition,
 		uintptr(unsafe.Pointer(browse)),
 		uintptr(direction),
@@ -131,7 +131,7 @@ func (browse *iopcBrowseServerAddressSpace) enumerateNames(filter uint32, maximu
 		return nil, err
 	}
 	var enumerator *iEnumString
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		browse.VTable.BrowseOPCItemIDs,
 		uintptr(unsafe.Pointer(browse)),
 		uintptr(filter),
@@ -153,11 +153,16 @@ func (browse *iopcBrowseServerAddressSpace) enumerateNames(filter uint32, maximu
 	defer enumerator.release()
 
 	names := make([]string, 0, maximum)
+	var (
+		namePointer *uint16
+		fetched     uint32
+		pin         runtime.Pinner
+	)
+	pin.Pin(&namePointer)
+	pin.Pin(&fetched)
+	defer pin.Unpin()
 	for {
-		var (
-			namePointer *uint16
-			fetched     uint32
-		)
+		namePointer, fetched = nil, 0
 		nextResult, _, _ := syscall.SyscallN(
 			enumerator.VTable.Next,
 			uintptr(unsafe.Pointer(enumerator)),
@@ -200,7 +205,7 @@ func (browse *iopcBrowseServerAddressSpace) getItemID(name string, maxCodeUnits,
 		return "", NewAdapterError(CodeInvalidValue, "browse name contains NUL")
 	}
 	var itemIDPointer *uint16
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		browse.VTable.GetItemID,
 		uintptr(unsafe.Pointer(browse)),
 		uintptr(unsafe.Pointer(wide)),

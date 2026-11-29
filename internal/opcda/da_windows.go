@@ -165,7 +165,7 @@ func addDAGroup(server *iopcServer) (uint32, *iopcItemMgt, error) {
 		pPercentDeadband      = 0 // NULL: reads are not deadbanded
 		dwLCID                = 0
 	)
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		server.VTable.AddGroup,
 		uintptr(unsafe.Pointer(server)),
 		uintptr(unsafe.Pointer(groupName)), // szName
@@ -210,7 +210,7 @@ func removeDAGroup(server *iopcServer, serverHandle uint32) error {
 
 func querySyncIO(items *iopcItemMgt) (*iopcSyncIO, error) {
 	var syncIO *iopcSyncIO
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		items.VTable.QueryInterface,
 		uintptr(unsafe.Pointer(items)),
 		uintptr(unsafe.Pointer(&iidIOPCSyncIO)),
@@ -232,6 +232,27 @@ type registrationAttempt struct {
 	hresult      HRESULT
 	hresultSet   bool
 	errorCode    string
+}
+
+// addItems keeps the definitions and output addresses stable across COM
+// reentry. The caller owns the returned COM allocations.
+func (items *iopcItemMgt) addItems(definitions []opcItemDef) (HRESULT, unsafe.Pointer, unsafe.Pointer) {
+	var outputs comItemOutputs
+	var pin runtime.Pinner
+	pin.Pin(&definitions[0])
+	pin.Pin(&outputs)
+	defer pin.Unpin()
+	result, _, _ := syscall.SyscallN(
+		items.VTable.AddItems,
+		uintptr(unsafe.Pointer(items)),
+		uintptr(len(definitions)),
+		uintptr(unsafe.Pointer(&definitions[0])),
+		uintptr(unsafe.Pointer(&outputs.values)),
+		uintptr(unsafe.Pointer(&outputs.errors)),
+	)
+	runtime.KeepAlive(items)
+	runtime.KeepAlive(definitions)
+	return hresultFromCall(result), outputs.values, outputs.errors
 }
 
 func (session *daThreadSession) resolveRegistrations(ctx context.Context, itemIDs []DAItemID) ([]itemRegistration, []bool, []ReadResult, error) {
@@ -309,26 +330,11 @@ func (session *daThreadSession) addItems(itemIDs []DAItemID) ([]registrationAtte
 		}
 	}
 
-	var outputs comItemOutputs
-	var pin runtime.Pinner
-	pin.Pin(&definitions[0])
-	pin.Pin(&outputs)
-	defer pin.Unpin()
-	result, _, _ := syscall.SyscallN(
-		session.itemMgt.VTable.AddItems,
-		uintptr(unsafe.Pointer(session.itemMgt)),
-		uintptr(len(definitions)),
-		uintptr(unsafe.Pointer(&definitions[0])),
-		uintptr(unsafe.Pointer(&outputs.values)),
-		uintptr(unsafe.Pointer(&outputs.errors)),
-	)
-	runtime.KeepAlive(session.itemMgt)
-	runtime.KeepAlive(definitions)
+	hr, resultPointer, errorPointer := session.itemMgt.addItems(definitions)
 	runtime.KeepAlive(wideItemIDs)
-	resultPointer, errorPointer := outputs.values, outputs.errors
 	defer coTaskMemFree(resultPointer)
 	defer coTaskMemFree(errorPointer)
-	if hr := hresultFromCall(result); hr.Failed() {
+	if hr.Failed() {
 		return nil, &SourceError{Operation: "IOPCItemMgt::AddItems", HRESULT: hr}
 	}
 	if resultPointer == nil || errorPointer == nil {

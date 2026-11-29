@@ -58,8 +58,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #306 head `0ac45d478824bdcd347433cb56f4d3dd14f8745c`, checked out as PR merge `eb5fecf`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks including Read denial, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46232851096/job/141252295714), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46232851096/job/141252295847) |
-| PR #306 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows callback regression and the independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46232851088) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #307 head `481ce4e300191c3e41c48fdc2084c56da998aae3`, checked out as PR merge `38283eb`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46234208913/job/141256543494), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46234208913/job/141256543251) |
+| PR #307 and main CI | PR head above and main `7decdd9cc605e5a0743f4dd95b2292507fa8b43a`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed for each revision, including the native Windows handle revalidation and COM reentry test. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46234208926), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46234609374) |
 
 ### Graybox on the Windows laptop
 
@@ -1277,6 +1277,21 @@ request buffers and COM output addresses for AddItems, Read, and Write.
 The regression grows the Go stack before the test callback uses those
 buffers and returns results.
 [Initial x86 run](https://github.com/jiind/opcda-access-adapter/actions/runs/46233438756/job/141254122634)
+
+### COM reentry in setup and discovery
+
+The Windows regression callbacks grow the Go stack before accessing the
+call's buffers. The subscription test checks a default and explicit
+percent deadband, the group handle and revised update rate, and the active
+item's exact registration metadata. The Browse test checks a result followed
+by the end of enumeration. The property test checks the input ItemID and
+property IDs, and verifies success and a raw per-property failure in the
+same batch. The existing SyncIO test exercises the shared AddItems call.
+
+The 386 compiler's escape report confirms that the call boundary keeps the
+subscription deadband, Browse and property outputs, and numeric SAFEARRAY
+element storage on the heap. Browse and local registration enumeration
+reset their pinned output slots before asking for another result.
 
 ### DA error code result
 

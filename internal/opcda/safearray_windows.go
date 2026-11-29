@@ -223,7 +223,7 @@ func putSafeArrayElement(array uintptr, indices []int32, elementType DAVarType, 
 	data := storage[:]
 	// value is what SafeArrayPutElement is handed: a pointer to the element for
 	// everything with a fixed layout, and the BSTR itself for a string.
-	var value uintptr
+	value := unsafe.Pointer(&storage[0])
 	var allocated uintptr
 	switch elementType {
 	case VTI1:
@@ -259,18 +259,15 @@ func putSafeArrayElement(array uintptr, indices []int32, elementType DAVarType, 
 		// SafeArrayPutElement copies the string rather than taking this one,
 		// so it is freed whether the call succeeds or not.
 		allocated = bstr
-		value = bstr
+		value = comPointer(bstr)
 	default:
 		return NewAdapterError(CodeUnsupportedVarType,
 			fmt.Sprintf("unsupported array element VARTYPE %s", elementType))
 	}
-	if value == 0 {
-		value = uintptr(unsafe.Pointer(&storage[0]))
-	}
 	result, _, _ := procSafeArrayPutElement.Call(
 		array,
 		uintptr(unsafe.Pointer(&indices[0])),
-		value,
+		uintptr(value),
 	)
 	runtime.KeepAlive(indices)
 	runtime.KeepAlive(storage)

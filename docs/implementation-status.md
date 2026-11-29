@@ -171,6 +171,11 @@ DA thread for invalidation and release. The fixture passed 24 deadline trials
 per architecture with zero active groups after each trial.
 [Subscribe result](validation/compatibility.md#phase-7-da-subscribe-core-result)
 
+Each live DA subscription has one release slot. A full ordinary command queue
+can still accept a release, and DA-thread cleanup continues after the caller
+stops waiting. The Windows regression fills the queue, cancels the release
+wait, and checks that the group is invalidated and its slot freed.
+
 OPC UA Publish chooses among ready subscriptions by priority and rotates
 those of equal priority. Each subscription uses its own revised publishing
 interval to determine when a keep-alive is due. Both fixture architectures

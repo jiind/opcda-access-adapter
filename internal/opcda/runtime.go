@@ -15,6 +15,8 @@ type Runtime interface {
 	ReadBatch(context.Context, ReadRequest) ([]ReadResult, error)
 	WriteBatch(context.Context, []WriteItem) ([]WriteResult, error)
 	Subscribe(context.Context, SubscribeRequest) (Subscription, error)
+	// Unsubscribe waits for the DA thread to release the group. Once the
+	// request is accepted, cancellation ends the wait and teardown continues.
 	Unsubscribe(context.Context, SubscriptionID) error
 	// AvailableItemProperties and ItemProperties read OPC DA item properties,
 	// which OPC 10000-8 Table A.1 maps onto UA properties and attributes. They

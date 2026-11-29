@@ -90,7 +90,8 @@ func TestDisconnectedSessionRefusesPropertyDiscoveryAndReads(t *testing.T) {
 	// A queued command can reach the DA thread after a preceding operation
 	// disconnected the session and released both interface pointers.
 	session := &daThreadSession{propertiesCapability: "unsupported"}
-	session.disconnect()
+	runtime := &windowsRuntime{}
+	runtime.disconnect(session)
 	limits := DefaultLimits()
 	if _, err := session.queryAvailableProperties("Test/Float", limits); !hasCode(err, CodeRuntimeUnavailable) {
 		t.Fatalf("discovery err = %v, want RUNTIME_UNAVAILABLE", err)

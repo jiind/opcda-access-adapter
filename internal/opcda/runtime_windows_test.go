@@ -4,6 +4,7 @@ package opcda
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -53,13 +54,14 @@ func TestIOPCServerIIDMatchesOfficialIDL(t *testing.T) {
 }
 
 func TestConnectionGenerationMonotonicallyInvalidatesHandles(t *testing.T) {
+	runtime := &windowsRuntime{}
 	session := &daThreadSession{}
 	session.beginConnectionGeneration(2)
 	firstGeneration := session.generation
 	if !session.registrations.put(itemRegistration{ItemID: "A", ServerHandle: 10, Generation: firstGeneration}) {
 		t.Fatal("failed to register first-generation handle")
 	}
-	session.disconnect()
+	runtime.disconnect(session)
 	if session.registrations != nil {
 		t.Fatal("registration cache survived disconnect")
 	}
@@ -189,6 +191,90 @@ func TestWindowsRuntimeQueueBackpressureAndDegradedFailFast(t *testing.T) {
 	adapterErr, ok = AsAdapterError(err)
 	if !ok || adapterErr.Code != CodeRuntimeUnavailable {
 		t.Fatalf("degraded enqueue error = %v, want %s", err, CodeRuntimeUnavailable)
+	}
+}
+
+type unsubscribeTestContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (ctx *unsubscribeTestContext) Done() <-chan struct{} {
+	ctx.once.Do(func() { close(ctx.waiting) })
+	return ctx.Context.Done()
+}
+
+func TestUnsubscribeReleasesGroupAfterCallerStopsWaitingWithFullCommandQueue(t *testing.T) {
+	wake, err := createWakeEvent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wake.close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	runtime := &windowsRuntime{
+		config:   Config{}.withDefaults(),
+		commands: make(chan daThreadCommand, 1),
+		wake:     wake,
+		status:   RuntimeStatus{State: RuntimeStateConnected},
+	}
+	session := &daThreadSession{}
+	session.beginConnectionGeneration(1)
+	subscription := &daSubscription{id: "sub-1-1", pending: newPendingUpdates(0)}
+	runtime.handoffSubscription(ctx, session, subscription, make(chan *daSubscription, 1))
+
+	var ordinaryCommandRan bool
+	err = runtime.enqueue(ctx, daThreadCommand{
+		context: ctx,
+		name:    "test read",
+		run: func(*daThreadSession) {
+			ordinaryCommandRan = true
+			if session.subscriptions[subscription.id] != nil {
+				t.Error("ordinary command ran before release of the abandoned group")
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	releaseCtx, stopWaiting := context.WithCancel(ctx)
+	defer stopWaiting()
+	waiting := &unsubscribeTestContext{Context: releaseCtx, waiting: make(chan struct{})}
+	response := make(chan error, 1)
+	go func() { response <- runtime.Unsubscribe(waiting, subscription.id) }()
+	select {
+	case <-waiting.waiting:
+	case <-ctx.Done():
+		t.Fatal("Unsubscribe never waited for the DA thread")
+	}
+	stopWaiting()
+	select {
+	case err := <-response:
+		if !hasCode(err, CodeRuntimeDeadline) || !errors.Is(err, context.Canceled) {
+			t.Errorf("Unsubscribe wait error = %v, want cancellation", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Unsubscribe did not return after cancellation")
+	}
+
+	if !runtime.processReadyCommands(session) || !ordinaryCommandRan {
+		t.Fatal("the DA thread did not continue processing work")
+	}
+	if len(session.subscriptions) != 0 || runtime.Status(ctx).SubscriptionCount != 0 {
+		t.Fatal("the abandoned group still uses a subscription slot")
+	}
+	select {
+	case <-subscription.Done():
+		if !hasCode(subscription.Err(), CodeSubscriptionInvalidated) {
+			t.Errorf("subscription error = %v, want invalidation", subscription.Err())
+		}
+	default:
+		t.Fatal("the released group remained live")
+	}
+	if err := runtime.Unsubscribe(ctx, subscription.id); !hasCode(err, CodeSubscriptionNotFound) {
+		t.Errorf("second Unsubscribe error = %v, want already removed", err)
 	}
 }
 

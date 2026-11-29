@@ -347,8 +347,8 @@ func dataCallbackOnDataChange(
 }
 
 // daSubscription owns exactly one DA group, its advise cookie, and the COM
-// callback object. All COM pointers belong to the DA thread; only pending and
-// rejected are touched from other threads.
+// callback object. All COM pointers belong to the DA thread. Pending updates,
+// the rejected count, and release bookkeeping are safe to use across threads.
 type daSubscription struct {
 	id                SubscriptionID
 	info              SubscriptionInfo
@@ -371,6 +371,7 @@ type daSubscription struct {
 
 	pending  *pendingUpdates
 	rejected atomic.Uint64
+	release  daSubscriptionRelease
 }
 
 func (subscription *daSubscription) registrationFor(handle uint32) (itemRegistration, bool) {

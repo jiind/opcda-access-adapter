@@ -5,6 +5,7 @@ package opcda
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -81,6 +82,31 @@ func TestDARequestsReturnWhenRuntimeStopsBeforeDispatch(t *testing.T) {
 				}
 			case <-time.After(time.Second):
 				t.Fatal("the request still waited after the DA thread stopped")
+			}
+		})
+	}
+}
+
+func TestDAResponseRetainsPublishedResultWhenRuntimeStops(t *testing.T) {
+	stopped := make(chan struct{})
+	close(stopped)
+	cases := []struct {
+		name    string
+		want    []WriteResult
+		failure error
+	}{
+		{"item result", []WriteResult{{ItemID: "Fixture.Item", HRESULT: SFalse, HRESULTPresent: true}}, nil},
+		{"source failure", nil, &SourceError{Operation: "IOPCSyncIO::Write", HRESULT: rpcEDisconnected}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 20 {
+				responses := make(chan daThreadResponse[[]WriteResult], 1)
+				responses <- daThreadResponse[[]WriteResult]{value: tc.want, err: tc.failure}
+				results, err := waitForDAThreadResponse(context.Background(), stopped, responses, "Write", "Write deadline exceeded")
+				if err != tc.failure || !slices.Equal(results, tc.want) {
+					t.Fatalf("runtime stop lost the published Write response, err = %v", err)
+				}
 			}
 		})
 	}

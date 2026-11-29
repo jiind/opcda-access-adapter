@@ -60,9 +60,10 @@ type populationRecord struct {
 }
 
 type populationKey struct {
-	node       string
-	generation uint64
-	branch     *browseBranch
+	node             string
+	generation       uint64
+	branch           *browseBranch
+	propertyRevision uint64
 }
 
 type populationFlight struct {
@@ -172,10 +173,6 @@ func (p *Populator) recent(key populationKey, now time.Time) (populationRecord, 
 	return record, ok && record.key == key && now.Sub(record.at) < p.limits.RefreshInterval
 }
 
-func (p *Populator) populationKeyFor(ctx context.Context, id NodeID) populationKey {
-	return populationKey{node: nodeKey(id), generation: p.runtime.Status(ctx).ConnectionGeneration}
-}
-
 func (p *Populator) checkGeneration(ctx context.Context, key populationKey) error {
 	if p.runtime.Status(ctx).ConnectionGeneration != key.generation {
 		return uacpError(StatusBadNotConnected, "the DA connection changed during address space discovery")
@@ -239,11 +236,12 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 	id := publishedItemNodeID(itemID)
 
 	for {
-		key := p.populationKeyFor(ctx, id)
+		generation := p.runtime.Status(ctx).ConnectionGeneration
 		node, exists := p.space.Node(id)
 		if !exists {
 			return uacpError(StatusBadNodeIdUnknown, "no DA item node for %q", itemID)
 		}
+		key := populationKey{node: nodeKey(id), generation: generation, propertyRevision: node.propertyRevision}
 		p.mu.Lock()
 		if record, ok := p.recent(key, now); ok &&
 			node.hasCurrentProperties(key.generation) &&
@@ -269,7 +267,7 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 		p.inflight[key] = flight
 		p.mu.Unlock()
 
-		err := p.discoverItemProperties(ctx, itemID, key, now)
+		err := p.discoverItemProperties(ctx, itemID, key, node, now)
 		p.finishFlight(key, flight, nil, err)
 		return err
 	}
@@ -279,7 +277,7 @@ func sameCanonicalType(a, b *opcda.DAVarType) bool {
 	return a == b || (a != nil && b != nil && *a == *b)
 }
 
-func (p *Populator) discoverItemProperties(ctx context.Context, itemID opcda.DAItemID, key populationKey, now time.Time) error {
+func (p *Populator) discoverItemProperties(ctx context.Context, itemID opcda.DAItemID, key populationKey, observed *Node, now time.Time) error {
 	discoveryCtx, cancel := context.WithTimeout(ctx, p.limits.RequestTimeout)
 	defer cancel()
 
@@ -315,14 +313,16 @@ func (p *Populator) discoverItemProperties(ctx context.Context, itemID opcda.DAI
 	if err := p.checkGeneration(discoveryCtx, key); err != nil {
 		return err
 	}
-	itemType, err := p.space.attachItemProperties(itemID, available, facts, p.limits.MaxNodes, key.generation)
+	itemType, err := p.space.attachItemProperties(itemID, available, facts, p.limits.MaxNodes, key.generation, observed)
 	if err != nil {
 		// The discovery is not recorded, so the next browse tries again rather
 		// than serving whatever partial answer a truncation would have left.
 		return err
 	}
 	p.mu.Lock()
-	if record := p.browsed[key.node]; record.key.generation <= key.generation {
+	record := p.browsed[key.node]
+	if record.key.generation < key.generation ||
+		(record.key.generation == key.generation && record.key.propertyRevision <= key.propertyRevision) {
 		p.browsed[key.node] = populationRecord{key: key, at: now, itemType: itemType}
 	}
 	p.mu.Unlock()

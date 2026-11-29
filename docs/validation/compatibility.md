@@ -1327,6 +1327,25 @@ the retired metadata, and a later-arriving invalid handle for an older
 registration. The targeted tests passed 100 race-detector repetitions on
 macOS arm64.
 
+The independent asyncua 2.0.1 client received `Bad_NodeIdUnknown` from a
+scripted invalid handle. It read the retired `DataType` as `BaseDataType`, wrote
+the replacement type explicitly, and read that type back. The full OPC
+Foundation DA 2.05a fixture passed on Windows 386 and amd64 for the same PR.
+[Windows fixture results](https://github.com/jiind/opcda-access-adapter/actions/runs/46238518653)
+
+### OPC UA item properties after DA registration changes
+
+The Go regression found that the previous `AnalogItemType` and `EURange`
+remained published after an invalid handle and after a same-connection
+registration changed a numeric item into a string. The stale `EURange`
+allowed `CreateMonitoredItems` to send a new percent deadband to DA.
+
+The corrected Go tests check the parent Browse type, retirement of the
+`EURange` node, and `Bad_DeadbandFilterInvalid` without creating a DA group.
+They also check that property discovery started before retirement returns
+`Bad_OutOfService` and a fresh discovery reaches DA. Both regressions passed
+100 race-detector repetitions on macOS arm64.
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

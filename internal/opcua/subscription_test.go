@@ -2304,7 +2304,7 @@ func TestRevisedSamplingIntervalRespectsTheScanRate(t *testing.T) {
 	// The source says this item is only scanned every two seconds.
 	if _, err := space.attachItemProperties("Test/Int32", nil, itemPropertyFacts{
 		scanRate: 2000, scanRateKnown: true,
-	}, testNodeBudget, 0); err != nil {
+	}, testNodeBudget, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	id := createSubscription(t, service)

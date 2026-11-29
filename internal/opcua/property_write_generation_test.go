@@ -23,7 +23,7 @@ func TestWriteToPropertyDoesNotReuseAnEarlierConnectionItemID(t *testing.T) {
 		ID: property, Description: "Vendor property", VarType: opcda.VTI4,
 		ItemID: previousTarget, ItemIDPresent: true,
 	}}
-	if _, err := space.attachItemProperties(item, available, itemPropertyFacts{}, testNodeBudget, 1); err != nil {
+	if _, err := space.attachItemProperties(item, available, itemPropertyFacts{}, testNodeBudget, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	runtime.connectionGeneration = 2
@@ -45,7 +45,7 @@ func TestWriteToPropertyDoesNotReuseAnEarlierConnectionItemID(t *testing.T) {
 	}
 
 	available[0].ItemID = currentTarget
-	if _, err := space.attachItemProperties(item, available, itemPropertyFacts{}, testNodeBudget, 2); err != nil {
+	if _, err := space.attachItemProperties(item, available, itemPropertyFacts{}, testNodeBudget, 2, nil); err != nil {
 		t.Fatal(err)
 	}
 	runtime.writeResults = []opcda.WriteResult{{ItemID: currentTarget, HRESULT: opcda.SOK, HRESULTPresent: true}}

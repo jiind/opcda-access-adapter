@@ -167,6 +167,11 @@ and access metadata. This lets the next explicit Read or Write reach DA
 with the current type. An invalid handle from an older registration leaves
 metadata from a newer one in effect.
 
+Retiring or replacing the canonical type also clears the discovered OPC UA
+properties. The previous `EURange` cannot authorize a new percent deadband,
+and an in-flight discovery cannot restore the previous property inventory.
+[Property retirement tests](validation/compatibility.md#opc-ua-item-properties-after-da-registration-changes)
+
 AddItems, Read, and Write pin their request buffers and COM output
 addresses during the call. The Windows regression grows the Go stack
 before the test callback reads the buffers and returns the results.

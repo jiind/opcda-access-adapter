@@ -181,6 +181,8 @@ type Node struct {
 	// node's forward references and discovered item properties.
 	populationGeneration uint64
 	propertiesDiscovered bool
+	// A discovery started before registration metadata was retired cannot attach its old inventory.
+	propertyRevision uint64
 	// Keep ownership until the next discovery, even when a parent refresh
 	// clears the item's property references.
 	propertyNodeIDs []NodeID
@@ -876,6 +878,7 @@ func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, 
 			node.References = nil
 		}
 		node.registrationVersion = previous.registrationVersion
+		node.propertyRevision = previous.propertyRevision
 		node.propertyNodeIDs = previous.propertyNodeIDs
 		for _, reference := range previous.References {
 			if (reference.IsForward && keepForward) ||
@@ -1035,6 +1038,7 @@ func (s *AddressSpace) retireItemRegistrationLocked(id NodeID, version opcda.Ite
 	retired.ValueRank = ValueRankAny
 	retired.AccessLevel, retired.AccessRightsKnown = accessLevelFor(nil)
 	retired.accessGeneration = version.ConnectionGeneration
+	s.clearItemProperties(&retired)
 	s.nodes[key] = &retired
 }
 
@@ -1099,6 +1103,9 @@ func (s *AddressSpace) learnItemMetadata(node *Node, canonicalType *opcda.DAVarT
 		enriched.registrationVersion = version
 	}
 	if learnType {
+		if node.canonicalType != nil {
+			s.clearItemProperties(&enriched)
+		}
 		applyDAVariableType(&enriched, *canonicalType)
 	}
 	if learnRights {

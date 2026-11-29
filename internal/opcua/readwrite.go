@@ -507,17 +507,15 @@ func (s *DataAccessService) readFromSource(ctx context.Context, itemIDs []opcda.
 	sourceResults, err := s.runtime.ReadBatch(readCtx, opcda.ReadRequest{
 		Items: itemIDs, Source: opcda.DADataSourceDevice,
 	})
-	if err != nil {
-		status := statusForRuntimeError(err)
+	if err != nil || len(sourceResults) != len(itemIDs) {
+		status := StatusBadInternalError
+		if err != nil {
+			status = statusForRuntimeError(err)
+		}
 		for _, index := range positions {
 			results[index] = failedDataValue(status)
 		}
-		return
-	}
-	if len(sourceResults) != len(itemIDs) {
-		for _, index := range positions {
-			results[index] = failedDataValue(StatusBadInternalError)
-		}
+		s.space.releaseUnconfirmedItems(nodes)
 		return
 	}
 	for offset, index := range positions {
@@ -836,6 +834,8 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 	results := make([]StatusCode, len(request.NodesToWrite))
 	items := make([]opcda.WriteItem, 0, len(request.NodesToWrite))
 	positions := make([]int, 0, len(request.NodesToWrite))
+	var provisional []*Node
+	var writeNodes []*Node
 
 	for index, target := range request.NodesToWrite {
 		if target.IndexRange != "" {
@@ -856,6 +856,9 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 			continue
 		}
 		node, kind := s.space.ResolveNode(target.NodeID, s.limits.MaxNodes)
+		if node != nil && node.unconfirmedDirectItem {
+			provisional = append(provisional, node)
+		}
 		if kind == NodeKindUnknown {
 			results[index] = StatusBadNodeIdUnknown
 			continue
@@ -896,11 +899,13 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 		}
 		items = append(items, item)
 		positions = append(positions, index)
+		writeNodes = append(writeNodes, node)
 	}
 
 	if len(items) > 0 {
-		s.writeToSource(ctx, items, positions, results)
+		s.writeToSource(ctx, items, positions, writeNodes, results, connectionGeneration)
 	}
+	s.space.releaseUnconfirmedItems(provisional)
 	return WriteResponse{
 		Header: ResponseHeader{
 			Timestamp: now, RequestHandle: request.Header.RequestHandle,
@@ -911,7 +916,7 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 	}, nil
 }
 
-func (s *DataAccessService) writeToSource(ctx context.Context, items []opcda.WriteItem, positions []int, results []StatusCode) {
+func (s *DataAccessService) writeToSource(ctx context.Context, items []opcda.WriteItem, positions []int, nodes []*Node, results []StatusCode, connectionGeneration uint64) {
 	writeCtx, cancel := context.WithTimeout(ctx, s.limits.RequestTimeout)
 	defer cancel()
 
@@ -942,6 +947,9 @@ func (s *DataAccessService) writeToSource(ctx context.Context, items []opcda.Wri
 		if result.ErrorCode != "" {
 			results[index] = StatusBadTypeMismatch
 			continue
+		}
+		if result.HRESULTPresent && result.ItemID == items[offset].ItemID {
+			s.space.confirmDirectItem(nodes[offset], nil, nil, connectionGeneration, s.limits.MaxNodes)
 		}
 		results[index] = StatusGood
 	}

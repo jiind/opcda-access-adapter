@@ -135,10 +135,11 @@ with an escaped ItemID or a stable digest. Direct requests can still use
 identifiers refer to the same variable once it is known. DA operations use the
 exact ItemID and the access rights of the current DA connection.
 
-A direct Read reserves a slot in the address space when the client supplies
-an ItemID the adapter has yet to confirm. If DA rejects it as unknown or
-invalid, the provisional slot becomes available to a later request. A node
-already confirmed by Browse or an overlapping Read stays in the address space.
+A direct Value Read, Write, or monitored item creation reserves a slot for an
+unconfirmed ItemID. DA registration metadata, a sample, or a successful
+Write confirms the node. An operation that finishes without confirmation
+releases its provisional slot. An overlapping operation can confirm the node
+while the request runs.
 
 Before Browse supplies a name, an item uses its exact ItemID as DisplayName.
 Its initial BrowseName uses the ItemID when it fits the QualifiedName bounds.
@@ -408,11 +409,11 @@ so a source lacking one is stating a capability rather than failing.
 
 ### The address space learns
 
-A Read and a subscription notification both come back through `AddItems`, so
-each one is the source reporting the item's canonical type and access rights.
-The node keeps the latest canonical VARTYPE the source reported and learns
-access rights when first available. If Browse omits the VARTYPE, the node
-keeps the type already learned for the same ItemID.
+`AddItems` supplies the canonical type and access rights during Read setup
+and monitored item registration. Subscription notifications also carry these
+fields. The node keeps the latest canonical VARTYPE the source reported and
+learns access rights when first available. If Browse omits the VARTYPE, the
+node keeps the type already learned for the same ItemID.
 
 Re-browsing a branch replaces its forward references, so the space reflects the
 source instead of accumulating nodes the source no longer has, while the

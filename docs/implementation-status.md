@@ -202,10 +202,12 @@ can still accept a release, and DA-thread cleanup continues after the caller
 stops waiting. The Windows regression fills the queue, cancels the release
 wait, and checks that the group is invalidated and its slot freed.
 
-An OPC UA direct Read releases its provisional address-space slot when DA
-reports an unknown or invalid ItemID. A later valid ItemID can use the slot.
-Regression coverage also checks that overlapping Browse and Read results
-preserve a node the source already confirmed.
+OPC UA direct Value Reads, Writes, and monitored item creation release a
+provisional address-space slot when the source cannot confirm the ItemID.
+A later valid ItemID can use the slot. A successful Write or an accepted
+DA monitored-item registration confirms the node before any sample arrives.
+Read registration metadata confirms the node even when decoding the value
+fails. [Direct item tests](validation/compatibility.md#opc-ua-direct-read-with-a-one-node-budget)
 
 OPC UA Publish chooses among ready subscriptions by priority and rotates
 those of equal priority. Each subscription uses its own revised publishing

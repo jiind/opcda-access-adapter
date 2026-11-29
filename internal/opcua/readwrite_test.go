@@ -1113,7 +1113,12 @@ func TestReadAnItemThatWasNeverBrowsed(t *testing.T) {
 // Addressing items directly must not let a client grow the address space
 // without limit.
 func TestDirectlyAddressedItemsAreBounded(t *testing.T) {
-	runtime := &stubRuntime{}
+	const first opcda.DAItemID = "Vendor/First"
+	canonical := opcda.VTI4
+	runtime := &stubRuntime{readResults: []opcda.ReadResult{{
+		ItemID: first, HRESULTPresent: true, CanonicalType: &canonical,
+		Value: &opcda.DAValue{ItemID: first, VarType: canonical, Value: int32(1), QualityRaw: QualityGood},
+	}}}
 	space := testAddressSpace(t)
 	limits := DefaultDataAccessLimits()
 	// One directly addressed item fits; the next must not. The budget counts
@@ -1125,12 +1130,12 @@ func TestDirectlyAddressedItemsAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	response, err := service.Read(context.Background(),
-		readRequestFor(readValue(ItemNodeID("Vendor/First"))), time.Now().UTC())
+		readRequestFor(readValue(ItemNodeID(first))), time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Results[0].Status == StatusBadNodeIdUnknown {
-		t.Fatal("the first directly addressed item was refused")
+	if response.Results[0].Status != StatusGood {
+		t.Fatalf("the first directly addressed item returned %s, want Good", response.Results[0].Status.Hex())
 	}
 	if len(runtime.readRequest.Items) != 1 {
 		t.Fatalf("the source saw %d items, want the first one", len(runtime.readRequest.Items))

@@ -105,16 +105,16 @@ jobs:
           GOARCH: ${{ matrix.arch }}
         run: go test ./...
 
-  # Both jobs below verify this server against something outside it, and both
-  # need network access to do it. That is a deliberate trade: a transient
-  # fetch failure fails a job visibly and costs a re-run, while a check that
-  # only runs when somebody remembers costs nothing until it matters. The
-  # interop suite went nineteen pull requests failing on a stale assertion
+  # Both jobs below verify this server against external sources and use the
+  # network. A persistent fetch failure is visible and requires a rerun.
+  # The interop suite went nineteen pull requests failing on a stale assertion
   # before anyone ran it, which is what these two jobs exist to prevent.
   spec-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test specification download retries and digest checks
+        run: python3 -B -m unittest discover -s scripts/spec-check
       - name: Cross-check transcriptions against the OPC Foundation schema
         # Each source is verified against scripts/spec-check/digests.txt before
         # it is read, so an upstream change fails here as a reviewable event

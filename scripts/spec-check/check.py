@@ -25,7 +25,9 @@ import io
 import os
 import re
 import sys
+import time
 import urllib.request
+from urllib.error import HTTPError
 
 UA_BASE = "https://raw.githubusercontent.com/OPCFoundation/UA-Nodeset/latest/Schema/"
 
@@ -93,6 +95,20 @@ def fail(message):
     print("  FAIL " + message)
 
 
+def download(name):
+    attempts = 3
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(SOURCES[name], timeout=300) as response:
+                return response.read()
+        except HTTPError as error:
+            if error.code not in (408, 429, 500, 502, 503, 504) or attempt == attempts:
+                raise
+            error.close()
+            print(f"  Retrying {name} in {attempt}s after HTTP {error.code}", flush=True)
+            time.sleep(attempt)
+
+
 def fetch():
     digests = {}
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "digests.txt")) as handle:
@@ -101,7 +117,7 @@ def fetch():
             digests[name] = digest
     files = {}
     for name, want in digests.items():
-        data = urllib.request.urlopen(SOURCES[name], timeout=300).read()
+        data = download(name)
         got = hashlib.sha256(data).hexdigest()
         if got != want:
             print(f"  upstream {name} is not the reviewed copy:\n"

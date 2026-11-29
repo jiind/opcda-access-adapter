@@ -1,5 +1,7 @@
 package opcda
 
+const opcEInvalidHandle HRESULT = -1073479679 // 0xC0040001
+
 type itemRegistration struct {
 	ItemID        DAItemID
 	ServerHandle  uint32
@@ -47,6 +49,16 @@ func (cache *registrationCache) remaining() int {
 		return 0
 	}
 	return remaining
+}
+
+// discardInvalidHandle lets a later request register this item again.
+func (cache *registrationCache) discardInvalidHandle(itemID DAItemID, handle uint32, hr HRESULT) {
+	if hr != opcEInvalidHandle {
+		return
+	}
+	if registration, ok := cache.get(itemID); ok && registration.ServerHandle == handle {
+		delete(cache.items, itemID)
+	}
 }
 
 func (cache *registrationCache) reset(generation uint64) {

@@ -264,10 +264,10 @@ func probe(ctx context.Context, client opcdav1.OPCDAAccessClient) ([]outcome, er
 	}
 	outcomes = append(outcomes, invalidPID)
 
-	// The rest cannot be produced through any client request.
+	// The remaining rows describe the fixture conditions in this probe.
 	outcomes = append(outcomes,
 		outcome{name: "OPC_E_INVALIDHANDLE", direction: read,
-			reason: "unreachable-item-handles-are-adapter-owned"},
+			reason: "fixture-kept-its-registered-item-handles"},
 
 		outcome{name: "OPC_E_NOTSUPPORTED", direction: write,
 			reason: "unreachable-2.05a-Write-carries-a-value-only-never-quality-or-timestamp"},

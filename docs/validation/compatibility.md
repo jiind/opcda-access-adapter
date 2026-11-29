@@ -58,8 +58,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #305 head `3285456673b7464b0fd0420c7bff18b7cc8168e6`, checked out as PR merge `be6ee68`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, BrowseName and reference uniqueness checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46231434317/job/141247905141), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46231434317/job/141247904928) |
-| PR #305 and main CI | PR head above and main `d63ff3427a1136069cda3b20da95112398f643ed`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed for each revision, including direct Read slot reclamation on Windows and the independent OPC UA client suites. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46231434284), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46231798433) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #306 head `0ac45d478824bdcd347433cb56f4d3dd14f8745c`, checked out as PR merge `eb5fecf`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks including Read denial, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46232851096/job/141252295714), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46232851096/job/141252295847) |
+| PR #306 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows callback regression and the independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46232851088) |
 
 ### Graybox on the Windows laptop
 
@@ -1245,12 +1245,30 @@ regression reproduced the same problem on both architectures.
 [Fixture reproduction](https://github.com/jiind/opcda-access-adapter/actions/runs/46232528488)
 · [Callback reproduction](https://github.com/jiind/opcda-access-adapter/actions/runs/46232528477)
 
-The regression checks HRESULT, canonical type, access rights, and the
-absence of an actual type, value, Quality, and source timestamp in HTTP,
-gRPC, and MCP. OPC UA checks `Bad_NotReadable` with an absent value and
-source timestamp. A Windows callback test also checks that a successful
-`VT_EMPTY` item keeps its type.
+The corrected PR head `0ac45d478824bdcd347433cb56f4d3dd14f8745c`
+passed on both architectures. HTTP, gRPC, and MCP preserved HRESULT,
+canonical type, and access rights, with actual type, value, Quality,
+and source timestamp absent. OPC UA returned `Bad_NotReadable` with an
+absent value and source timestamp. Both Windows callback tests also
+confirmed that a successful `VT_EMPTY` item keeps its type.
+[Fixed fixture run](https://github.com/jiind/opcda-access-adapter/actions/runs/46232851096)
+· [Fixed CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46232851088)
 [OPC DA 2.05a §4.5.5.1 and §4.6.1.1](https://scadahacker.com/library/Documents/ICS_Protocols/OPCF%20-%20OPC-DA%20Data%20Access%20Custom%20Interface%202.05A%20Specification.pdf)
+
+### Invalid cached item handles
+
+The Read and Write regression uses an IOPCSyncIO test double that rejects
+one of two cached server handles. The first batch preserves the exact
+`OPC_E_INVALIDHANDLE` and the other item's success. The next explicit
+request registers only the affected ItemID and receives a usable handle
+within the same two-item budget.
+
+On 2026-11-29 KST, a macOS arm64 test harness ran the production request
+and cache logic with the Windows calls stubbed. The earlier code used
+the invalid handle again on the second request. The correction passed
+100 race-detector repetitions of both operations. The Windows unit test
+uses native call signatures and COM task-memory allocation for the
+controlled replies.
 
 ### DA error code result
 
@@ -1286,13 +1304,13 @@ about this server, not a gap in the adapter:
 | `OPC_E_RANGE` | accepted an out-of-range value of the item's own canonical type |
 | `OPC_S_CLAMP` | same — it stored the value rather than clamping it |
 
-The remaining seven cannot be produced through this adapter at all. Five of those
-are consequences of decisions made on purpose, not untested paths:
+Seven further rows were unobserved in that probe. The table describes the
+request paths and fixture conditions used for that run:
 
-| Row | Why it cannot be reached |
+| Row | Probe conditions |
 |---|---|
 | `OPC_E_BADTYPE`, `DISP_E_TYPEMISMATCH`, `DISP_E_OVERFLOW` | ADR-0004 requires the requested VARTYPE to equal the canonical one and answers `TYPE_MISMATCH` itself, so the source is never asked to convert anything. The probe **demonstrates** this: it attempts the mismatched Write and requires the adapter to refuse it with no source HRESULT attached. |
-| `OPC_E_INVALIDHANDLE` | item handles are the adapter's; a client never supplies one |
+| `OPC_E_INVALIDHANDLE` | clients supplied ItemIDs, and the fixture retained its registered handles throughout that probe |
 | `OPC_E_NOTSUPPORTED` | a 2.05a Write carries a value only, never a quality or timestamp |
 | `E_OUTOFMEMORY` | requires real memory exhaustion |
 | `E_ACCESSDENIED` | activation-level on this source, not per item |

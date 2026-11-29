@@ -403,6 +403,7 @@ func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItem
 	var cleanupErr error
 	for readIndex, resultIndex := range positions {
 		itemHR := HRESULT(itemErrors[readIndex])
+		session.registrations.discardInvalidHandle(itemIDs[resultIndex], handles[readIndex], itemHR)
 		results[resultIndex].HRESULT = itemHR
 		results[resultIndex].HRESULTPresent = true
 		canonicalType := registrations[resultIndex].CanonicalType

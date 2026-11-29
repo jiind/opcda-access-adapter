@@ -54,7 +54,8 @@ func (limits PopulationLimits) validate() error {
 func (limits PopulationLimits) ValidateForConfiguration() error { return limits.validate() }
 
 type populationRecord struct {
-	at time.Time
+	key populationKey
+	at  time.Time
 	// A property's mapping can change once Read learns the item's type.
 	itemType *opcda.DAVarType
 }
@@ -62,11 +63,13 @@ type populationRecord struct {
 type populationKey struct {
 	node       string
 	generation uint64
+	branch     *browseBranch
 }
 
 type populationFlight struct {
 	done chan struct{}
 	err  error
+	node *Node
 }
 
 func (flight *populationFlight) wait(ctx context.Context, operation string) error {
@@ -85,7 +88,7 @@ type Populator struct {
 	limits  PopulationLimits
 
 	mu       sync.Mutex
-	browsed  map[populationKey]populationRecord
+	browsed  map[string]populationRecord
 	inflight map[populationKey]*populationFlight
 }
 
@@ -100,7 +103,7 @@ func NewPopulator(space *AddressSpace, runtime opcda.Runtime, limits PopulationL
 		space:    space,
 		runtime:  runtime,
 		limits:   limits,
-		browsed:  make(map[populationKey]populationRecord),
+		browsed:  make(map[string]populationRecord),
 		inflight: make(map[populationKey]*populationFlight),
 	}, nil
 }
@@ -112,24 +115,27 @@ func NewPopulator(space *AddressSpace, runtime opcda.Runtime, limits PopulationL
 // clients asking for the same branch wait on one call rather than queueing
 // several identical ones.
 func (p *Populator) EnsureBranch(ctx context.Context, path []string, now time.Time) error {
-	return p.ensureBranch(ctx, path, NodeID{}, now)
+	_, err := p.ensureBranch(ctx, path, NodeID{}, now)
+	return err
 }
 
-func (p *Populator) ensureBranch(ctx context.Context, path []string, expected NodeID, now time.Time) error {
+func (p *Populator) ensureBranch(ctx context.Context, path []string, expected NodeID, now time.Time) (*Node, error) {
 	if len(path) > p.limits.MaxDepth {
-		return uacpError(StatusBadTooManyOperations,
+		return nil, uacpError(StatusBadTooManyOperations,
 			"browse depth %d exceeds the %d limit", len(path), p.limits.MaxDepth)
 	}
-	id, ok := p.space.branchID(path)
-	if !ok || (!expected.IsNull() && !id.Equal(expected)) {
-		return uacpError(StatusBadNodeIdUnknown, "browse path %v has no matching node", path)
-	}
-	key := p.populationKeyFor(ctx, id)
-
+	// The branch snapshot and its cache entry are published under this lock.
 	p.mu.Lock()
-	if browsedAt, ok := p.browsed[key]; ok && now.Sub(browsedAt.at) < p.limits.RefreshInterval {
+	node := p.space.branchNode(path)
+	if node == nil || (!expected.IsNull() && !node.ID.Equal(expected)) {
 		p.mu.Unlock()
-		return nil
+		return nil, uacpError(StatusBadNodeIdUnknown, "browse path %v has no matching node", path)
+	}
+	generation := p.runtime.Status(ctx).ConnectionGeneration
+	key := populationKey{node: nodeKey(node.ID), generation: generation, branch: node.branch}
+	if _, ok := p.recent(key, now); ok {
+		p.mu.Unlock()
+		return node, nil
 	}
 	if flight, running := p.inflight[key]; running {
 		p.mu.Unlock()
@@ -137,34 +143,34 @@ func (p *Populator) ensureBranch(ctx context.Context, path []string, expected No
 		// one DA call instead of several identical ones queued behind each
 		// other on the runtime's owning thread.
 		if err := flight.wait(ctx, "browse"); err != nil {
-			return err
+			return nil, err
 		}
-		// Re-check rather than assuming the other caller succeeded.
-		p.mu.Lock()
-		browsedAt, ok := p.browsed[key]
-		p.mu.Unlock()
-		if ok && now.Sub(browsedAt.at) < p.limits.RefreshInterval {
-			return nil
-		}
-		return uacpError(StatusBadNotConnected, "a concurrent browse of this branch did not succeed")
+		return flight.node, nil
 	}
 
 	flight := &populationFlight{done: make(chan struct{})}
 	p.inflight[key] = flight
 	p.mu.Unlock()
 
-	err := p.browse(ctx, path, id, key, now)
-	p.finishFlight(key, flight, err)
-	return err
+	node, err := p.browse(ctx, path, key, now)
+	p.finishFlight(key, flight, node, err)
+	return node, err
 }
 
-func (p *Populator) finishFlight(key populationKey, flight *populationFlight, err error) {
+func (p *Populator) finishFlight(key populationKey, flight *populationFlight, node *Node, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// Closing done publishes the same source result to every waiting caller.
+	flight.node = node
 	flight.err = err
 	delete(p.inflight, key)
 	close(flight.done)
+}
+
+// recent looks up the current cache record while the populator lock is held.
+func (p *Populator) recent(key populationKey, now time.Time) (populationRecord, bool) {
+	record, ok := p.browsed[key.node]
+	return record, ok && record.key == key && now.Sub(record.at) < p.limits.RefreshInterval
 }
 
 func (p *Populator) populationKeyFor(ctx context.Context, id NodeID) populationKey {
@@ -178,7 +184,7 @@ func (p *Populator) checkGeneration(ctx context.Context, key populationKey) erro
 	return nil
 }
 
-func (p *Populator) browse(ctx context.Context, path []string, id NodeID, key populationKey, now time.Time) error {
+func (p *Populator) browse(ctx context.Context, path []string, key populationKey, now time.Time) (*Node, error) {
 	browseCtx, cancel := context.WithTimeout(ctx, p.limits.RequestTimeout)
 	defer cancel()
 
@@ -186,19 +192,26 @@ func (p *Populator) browse(ctx context.Context, path []string, id NodeID, key po
 		Path: path, Filter: opcda.BrowseFilterAll,
 	})
 	if err != nil {
-		return err
-	}
-	if err := p.checkGeneration(browseCtx, key); err != nil {
-		return err
-	}
-	if err := p.space.populateBranch(path, id, result.Entries, p.limits.MaxNodes, key.generation); err != nil {
-		return err
+		return nil, err
 	}
 
 	p.mu.Lock()
-	p.browsed[key] = populationRecord{at: now}
-	p.mu.Unlock()
-	return nil
+	defer p.mu.Unlock()
+	if err := p.checkGeneration(browseCtx, key); err != nil {
+		return nil, err
+	}
+	node, retired, err := p.space.populateBranch(path, key.branch, result.Entries, p.limits.MaxNodes, key.generation)
+	if err != nil {
+		return nil, err
+	}
+	for _, branch := range retired {
+		id := nodeKey(branch.ID)
+		if record, ok := p.browsed[id]; ok && record.key.branch == branch.branch {
+			delete(p.browsed, id)
+		}
+	}
+	p.browsed[key.node] = populationRecord{key: key, at: now}
+	return node, nil
 }
 
 // PathForNode recovers the DA browse path a node stands for. The source folder
@@ -245,7 +258,7 @@ func splitBranchPath(encoded string) []string {
 func (p *Populator) Invalidate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.browsed = make(map[populationKey]populationRecord)
+	p.browsed = make(map[string]populationRecord)
 }
 
 // BrowsedBranchCount reports how many branches are cached, for diagnostics.
@@ -271,7 +284,7 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 			return uacpError(StatusBadNodeIdUnknown, "no DA item node for %q", itemID)
 		}
 		p.mu.Lock()
-		if record, ok := p.browsed[key]; ok && now.Sub(record.at) < p.limits.RefreshInterval &&
+		if record, ok := p.recent(key, now); ok &&
 			node.hasCurrentProperties(key.generation) &&
 			sameCanonicalType(record.itemType, node.canonicalType) {
 			p.mu.Unlock()
@@ -283,9 +296,9 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 				return err
 			}
 			p.mu.Lock()
-			record, ok := p.browsed[key]
+			_, ok := p.recent(key, now)
 			p.mu.Unlock()
-			if !ok || now.Sub(record.at) >= p.limits.RefreshInterval {
+			if !ok {
 				return uacpError(StatusBadNotConnected, "a concurrent property discovery did not succeed")
 			}
 			continue
@@ -296,7 +309,7 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 		p.mu.Unlock()
 
 		err := p.discoverItemProperties(ctx, itemID, key, now)
-		p.finishFlight(key, flight, err)
+		p.finishFlight(key, flight, nil, err)
 		return err
 	}
 }
@@ -345,7 +358,9 @@ func (p *Populator) discoverItemProperties(ctx context.Context, itemID opcda.DAI
 		return err
 	}
 	p.mu.Lock()
-	p.browsed[key] = populationRecord{at: now, itemType: itemType}
+	if record := p.browsed[key.node]; record.key.generation <= key.generation {
+		p.browsed[key.node] = populationRecord{key: key, at: now, itemType: itemType}
+	}
 	p.mu.Unlock()
 	return nil
 }

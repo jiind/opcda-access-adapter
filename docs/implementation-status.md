@@ -250,6 +250,12 @@ including its failure status. Regression tests also cover cancellation of a
 waiting request and a fresh attempt after a failure.
 [Shared discovery result](validation/compatibility.md#opc-ua-shared-browse-and-property-discovery)
 
+An OPC UA parent Browse retires removed or replaced folders and their
+descendants, freeing their address-space slots. A folder that reappears with
+the same NodeID receives a fresh Browse independently of any earlier request.
+Known DA variables remain addressable by ItemID.
+[Branch removal result](validation/compatibility.md#opc-ua-removed-and-reintroduced-browse-branches)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

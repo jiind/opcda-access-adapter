@@ -26,11 +26,23 @@ func publishedItemNodeID(itemID opcda.DAItemID) NodeID {
 	if stringNodeIdentifierInBounds(direct.StringID) {
 		return direct
 	}
-	identifier := escapedItemNodePrefix + url.PathEscape(string(itemID))
-	if len(identifier) > maxStringNodeIDCharacters {
-		identifier = fmt.Sprintf("%s#%x", escapedItemNodePrefix, sha256.Sum256([]byte(itemID)))
+	return StringNodeID(AdapterNamespaceIndex, escapedItemIdentifier(itemID, maxStringNodeIDCharacters))
+}
+
+func directItemBrowseName(itemID opcda.DAItemID) QualifiedName {
+	name := string(itemID)
+	if !qualifiedNameTextWithinBounds(name) {
+		name = escapedItemIdentifier(itemID, maxQualifiedNameCharacters)
 	}
-	return StringNodeID(AdapterNamespaceIndex, identifier)
+	return QualifiedName{Namespace: AdapterNamespaceIndex, Name: name}
+}
+
+func escapedItemIdentifier(itemID opcda.DAItemID, maxCharacters int) string {
+	identifier := escapedItemNodePrefix + url.PathEscape(string(itemID))
+	if len(identifier) <= maxCharacters {
+		return identifier
+	}
+	return fmt.Sprintf("%s#%x", escapedItemNodePrefix, sha256.Sum256([]byte(itemID)))
 }
 
 // ItemIDForNode decodes an exact direct or escaped DA ItemID. A long published

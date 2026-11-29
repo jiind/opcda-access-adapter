@@ -122,8 +122,7 @@ are:
 
 - the exact DA ItemID is the item identity, used directly as the NodeId where
   possible;
-- BrowseName and DisplayName come from what DA Browse returned, never from
-  splitting an ItemID;
+- BrowseName and DisplayName use the names DA Browse supplies;
 - the adapter keeps its namespace URI stable and never treats a namespace index
   such as `ns=2` as persistent identity;
 - names are never tidied — no case changes, no replacing `.` or spaces with `_`.
@@ -134,6 +133,13 @@ with an escaped ItemID or a stable digest. Direct requests can still use
 `item:<ItemID>`, including for a source that does not implement Browse. Both
 identifiers refer to the same variable once it is known. DA operations use the
 exact ItemID and the access rights of the current DA connection.
+
+Before Browse supplies a name, an item uses its exact ItemID as DisplayName.
+Its initial BrowseName uses the ItemID when it fits the QualifiedName bounds.
+An escaped ItemID or a stable digest keeps the initial BrowseName within 512
+characters and free of control characters. Browse installs the DA name on
+the same variable.
+[OPC UA Part 3 §8.3](https://reference.opcfoundation.org/specs/OPC-10000-3/8.3)
 
 Short unnamed branches with a single printable path segment use
 `branch:<name>`. Other branches use `branch-path:` with individually escaped

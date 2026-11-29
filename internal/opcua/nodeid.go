@@ -65,8 +65,12 @@ const maxStringNodeIDCharacters = 4096
 
 // OPC 10000-3 §8.2.4 bounds published string identifiers.
 func stringNodeIdentifierInBounds(identifier string) bool {
-	return utf8.ValidString(identifier) && utf8.RuneCountInString(identifier) <= maxStringNodeIDCharacters &&
-		!strings.ContainsFunc(identifier, unicode.IsControl)
+	return identifierTextWithinBounds(identifier, maxStringNodeIDCharacters)
+}
+
+func identifierTextWithinBounds(text string, maxCharacters int) bool {
+	return utf8.ValidString(text) && utf8.RuneCountInString(text) <= maxCharacters &&
+		!strings.ContainsFunc(text, unicode.IsControl)
 }
 
 // IsNull reports the null NodeId, which OPC 10000-6 5.2.2.15 writes as i=0.
@@ -293,6 +297,13 @@ func (d *Decoder) ReadExpandedNodeID() (ExpandedNodeID, error) {
 type QualifiedName struct {
 	Namespace uint16
 	Name      string
+}
+
+const maxQualifiedNameCharacters = 512
+
+// OPC 10000-3 §8.3 bounds the text of a QualifiedName.
+func qualifiedNameTextWithinBounds(text string) bool {
+	return identifierTextWithinBounds(text, maxQualifiedNameCharacters)
 }
 
 func (e *Encoder) WriteQualifiedName(value QualifiedName) {

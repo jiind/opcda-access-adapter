@@ -1162,9 +1162,8 @@ func TestMaxAgeFollowsTableForty7(t *testing.T) {
 		t.Fatal("a negative maxAge was accepted")
 	}
 
-	// Zero, a middling age, and the value that asks for a cached read all
-	// reach the source. The last is the deviation: the adapter has no cache,
-	// and a value read now is within any staleness bound.
+	// The OPC 10000-8 A.3.3 wrapper uses Device Read for DA 2.05a across
+	// valid maxAge values, including the generic UA cache threshold.
 	for _, maxAge := range []float64{0, 500, math.MaxInt32, math.MaxInt32 * 2} {
 		runtime.readRequest = opcda.ReadRequest{}
 		request := readRequestFor(readValue(ItemNodeID("Test/Int32")))
@@ -1198,6 +1197,9 @@ func TestReadNamesTheParameterItRefuses(t *testing.T) {
 	_, err := service.Read(context.Background(), request, time.Now())
 	if status := statusOfError(t, err); status != StatusBadMaxAgeInvalid {
 		t.Fatalf("negative maxAge = %s, want Bad_MaxAgeInvalid", status.Hex())
+	}
+	if len(runtime.readRequest.Items) != 0 {
+		t.Fatal("negative maxAge reached the DA runtime")
 	}
 
 	// Table 180 defines four values that name timestamps. INVALID is "no value

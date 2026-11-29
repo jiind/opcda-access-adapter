@@ -1085,15 +1085,16 @@ in the adapter linking against any of them:
 
 | Client | Version | Checks | Runs in CI |
 | --- | --- | --- | --- |
-| [asyncua](https://github.com/FreeOpcUa/opcua-asyncio) (Python) | 1.1.x | 148 | yes |
+| [asyncua](https://github.com/FreeOpcUa/opcua-asyncio) (Python) | 2.0.1 | 157 | yes |
 | [open62541](https://github.com/open62541/open62541) (C) | 1.5.7 | 137 | yes |
 | [OPC Foundation .NET stack](https://github.com/OPCFoundation/UA-.NETStandard) | 1.5.378.156 | 140 | yes |
 
 See [docs/validation/ua-client-interop.md](ua-client-interop.md) for
-what they check and `scripts/interop/run.sh` to run them. Each client reports
-its own count, so these are read off a run rather than counted by hand — which
-is why they had drifted: this table said 142/128/131, and none of the three was
-still true.
+what they check and `scripts/interop/run.sh` to run them. The asyncua count
+comes from a run on 2026-11-29 KST with Python 3.15.2 on macOS arm64. All three
+scripted source configurations passed the negative, zero, and signed 32-bit
+maximum `maxAge` cases. The other two client counts were confirmed by PR #282.
+[CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46205654535)
 
 All three are gated now. Until they were, only two were: `run.sh` skips a client
 whose toolchain is absent rather than failing, which is right for a developer

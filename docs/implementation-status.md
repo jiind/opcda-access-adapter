@@ -98,6 +98,11 @@ source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse
 and refreshes it when a later Read or notification reports a change.
 
+The asyncua interoperability suite checks that a negative Read `maxAge`
+returns `Bad_MaxAgeInvalid`. At zero and the signed 32-bit maximum, it checks
+that Read returns a Good Float with a source timestamp from the scripted source.
+[Read maxAge](frontend/opcua/address-space.md#maxage-on-a-read)
+
 ## Validation achieved
 
 | Evidence | What it establishes | Limit |

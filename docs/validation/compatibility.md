@@ -1468,6 +1468,10 @@ scheduled retries. Shutdown and late watchdog notification also overwrote
 stopped status.
 [Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46272345906)
 
+The corrected revision passed the Windows regressions and the full OPC
+Foundation DA 2.05a fixture on 386 and amd64.
+[Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46272540481) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46272540620)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

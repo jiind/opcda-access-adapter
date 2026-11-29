@@ -93,7 +93,7 @@ func DefaultConfig() Config {
 		// the server unusable rather than merely differently named. The setup
 		// flag has always defaulted it to Source; the environment path did not,
 		// which made a documented default untrue on one of the two routes.
-		OPCUA:                  OPCUAFrontendConfig{SourceFolderName: "Source"},
+		OPCUA:                  OPCUAFrontendConfig{SourceFolderName: opcua.DefaultSourceFolderName},
 		MaxHTTPBodyBytes:       1 << 20,
 		MaxHTTPConnections:     64,
 		MaxConcurrentRequests:  32,

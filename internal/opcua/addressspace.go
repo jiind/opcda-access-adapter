@@ -261,13 +261,16 @@ type ServerLimits struct {
 	MaxNodesPerBrowse           int
 }
 
+// DefaultSourceFolderName is the default browse label for the local DA source.
+const DefaultSourceFolderName = "Source"
+
 type AddressSpaceConfig struct {
 	// NamespaceURI identifies this adapter's namespace and is kept stable
 	// across restarts. Design §35.2 forbids treating a namespace index as
 	// persistent identity, so the URI is the durable name.
 	NamespaceURI string
-	// SourceFolderName is the browse name of the folder that holds the source's
-	// address space.
+	// SourceFolderName is the display label for the folder that holds the
+	// source's address space. It is also the BrowseName when it fits.
 	SourceFolderName string
 	// ApplicationURI is this server's own URI, which the standard ServerArray
 	// property reports. It is the endpoint's ApplicationUri; OPC 10000-5 8.3.2
@@ -421,10 +424,14 @@ func (s *AddressSpace) addStandardNodes() {
 	// at all, and leaves a client to guess whether the server has no views or
 	// simply did not build the tree.
 	views := folderNode(NumericNodeID(0, NodeIDViewsFolder), "Views")
+	sourceBrowseName := s.config.SourceFolderName
+	if !qualifiedNameTextWithinBounds(sourceBrowseName) {
+		sourceBrowseName = DefaultSourceFolderName
+	}
 	source := &Node{
 		ID:             s.sourceFolder,
 		Class:          NodeClassObject,
-		BrowseName:     QualifiedName{Namespace: AdapterNamespaceIndex, Name: s.config.SourceFolderName},
+		BrowseName:     QualifiedName{Namespace: AdapterNamespaceIndex, Name: sourceBrowseName},
 		DisplayName:    LocalizedText{Text: s.config.SourceFolderName},
 		TypeDefinition: NumericNodeID(0, NodeIDFolderType),
 		branch:         &browseBranch{id: s.sourceFolder},

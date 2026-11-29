@@ -36,6 +36,7 @@
 | OPC UA item identifiers and direct Read | [Item identifier result](#opc-ua-item-identifier-encoding) |
 | OPC UA BrowseName before source discovery | [Direct BrowseName result](#opc-ua-browsename-before-source-discovery) |
 | OPC UA vendor property BrowseName uniqueness and bounds | [Vendor property name result](#opc-ua-vendor-property-browsenames) |
+| OPC UA configured source folder BrowseName | [Configured name result](#opc-ua-configured-source-folder-browsename) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -53,8 +54,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #297 head `0c9474b5e727b58930b71e5f52ff0be986d4d3a3`, checked out as PR merge `35b0c05`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, analog properties and deadband, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46214393098/job/141195041390), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46214393098/job/141195041090) |
-| PR #297 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46214393079) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #298 head `00cfa6d1b9eb42a512c716edbdbfef2e1f30374c`, checked out as PR merge `8f9fe6c`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, analog property BrowseName checks and deadband, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46214861863/job/141196526728), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46214861863/job/141196526508) |
+| PR #298 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46214861862) |
 
 ### Graybox on the Windows laptop
 
@@ -1051,6 +1052,25 @@ Three Go property-name tests passed 100 race-detector repetitions. They
 also checked the names after reordering the source inventory and adding a
 repeated PropertyID.
 [OPC UA Part 3 §4.5.2](https://reference.opcfoundation.org/specs/OPC-10000-3/4.5.2)
+
+The two Windows jobs for PR #298 linked in the execution record checked every
+published property of the real DA analog test item. Each BrowseName fit the
+QualifiedName bounds and was unique on its owner. Both jobs reported
+`propertyNames=true` with the analog deadband result.
+
+### OPC UA configured source folder BrowseName
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+tested five configured labels on a scripted DA source in each of three
+comparisons. Ordinary text and a 512-character Unicode label appeared
+exactly. A 513-character label, a control character, and a label longer
+than the NodeID bound used `Source` for BrowseName after the correction.
+Browse and Read agreed on each label. The folder retained the exact
+configured DisplayName and the same NodeID, and Browse on that NodeID
+returned the DA hierarchy.
+
+Five Go tests covering source folder naming and NodeIDs passed 100
+race-detector repetitions, including both Unicode control sets.
 
 ### OPC UA subscription result
 

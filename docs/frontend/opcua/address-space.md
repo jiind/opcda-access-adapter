@@ -247,11 +247,15 @@ from the AttributeIds table and OPC 10000-3.
 
 ### Source folder identity
 
-The source folder uses the configured name for its BrowseName and DisplayName
-in the adapter namespace. Ordinary names also provide the folder's string
-NodeID. Names outside the string identifier limits or beginning with `branch:`,
-`branch-path:`, `item:`, `item-id:`, `property:`, or `daproperty:` use numeric
-NodeID `1` in the adapter namespace.
+The source folder uses the configured text as DisplayName. Its BrowseName
+uses the same text when it fits the QualifiedName bounds and `Source` when it
+falls outside those bounds.
+[OPC UA Part 3 §8.3](https://reference.opcfoundation.org/specs/OPC-10000-3/8.3)
+
+Ordinary names provide the folder's string NodeID. Names outside the string
+identifier limits or beginning with `branch:`, `branch-path:`, `item:`,
+`item-id:`, `property:`, or `daproperty:` use numeric NodeID `1` in the adapter
+namespace.
 
 ### The standard Server object
 

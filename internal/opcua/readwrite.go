@@ -937,6 +937,9 @@ func (s *DataAccessService) writeToSource(ctx context.Context, items []opcda.Wri
 	for offset, index := range positions {
 		result := sourceResults[offset]
 		matched := result.ItemID == items[offset].ItemID
+		if matched && result.HRESULTPresent && result.HRESULT == OPCEInvalidHandle && !nodes[offset].IsItemPropertyNode() {
+			s.space.retireItemRegistration(nodes[offset].ID, result.RegistrationVersion)
+		}
 		registered := matched && result.RegistrationVersion.Sequence != 0 &&
 			!(result.HRESULTPresent && sourceRejectedItem(result.HRESULT)) && !nodes[offset].IsItemPropertyNode()
 		if registered {

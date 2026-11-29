@@ -907,10 +907,10 @@ func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, 
 	}
 	node.AccessLevel, node.AccessRightsKnown = accessLevelFor(entry.AccessRights)
 	node.accessGeneration = connectionGeneration
-	if previous != nil && previous.AccessRightsKnown &&
-		(entry.AccessRights == nil || previous.accessGeneration > connectionGeneration || keepRegistration) {
+	if previous != nil && (keepRegistration || (previous.AccessRightsKnown &&
+		(entry.AccessRights == nil || previous.accessGeneration > connectionGeneration))) {
 		node.AccessLevel = previous.AccessLevel
-		node.AccessRightsKnown = true
+		node.AccessRightsKnown = previous.AccessRightsKnown
 		node.accessGeneration = previous.accessGeneration
 	}
 	return node
@@ -983,6 +983,9 @@ func (s *AddressSpace) observeValueReads(nodes []*Node, results []opcda.ReadResu
 		wrongItem := observed.unconfirmedDirectItem && result.ItemID != observed.ItemID
 		confirmed := result.CanonicalType != nil || result.AccessRights != nil || result.Value != nil || result.UndecodedSample != nil
 		if rejected || wrongItem || !confirmed {
+			if result.ItemID == observed.ItemID && result.HRESULTPresent && result.HRESULT == OPCEInvalidHandle {
+				s.retireItemRegistrationLocked(observed.ID, result.RegistrationVersion)
+			}
 			s.releaseUnconfirmedItem(observed)
 			continue
 		}
@@ -1001,6 +1004,38 @@ func (s *AddressSpace) observeItemRegistration(observed *Node, canonicalType *op
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.learnItemMetadata(s.nodeForObservation(observed, maxNodes), canonicalType, rights, connectionGeneration, version)
+}
+
+func (s *AddressSpace) retireItemRegistration(id NodeID, version opcda.ItemRegistrationVersion) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retireItemRegistrationLocked(id, version)
+}
+
+func (s *AddressSpace) retireItemRegistrationLocked(id NodeID, version opcda.ItemRegistrationVersion) {
+	if version.Sequence == 0 {
+		return
+	}
+	key := nodeKey(id)
+	node := s.nodes[key]
+	if node == nil || node.Class != NodeClassVariable || node.unconfirmedDirectItem {
+		return
+	}
+	current := node.registrationVersion
+	if version.ConnectionGeneration < max(node.accessGeneration, current.ConnectionGeneration) ||
+		(version.ConnectionGeneration == current.ConnectionGeneration && version.Sequence < current.Sequence) {
+		return
+	}
+	retired := *node
+	// Keep the retired version so an earlier result cannot restore its metadata.
+	retired.registrationVersion = version
+	retired.canonicalType = nil
+	retired.DataType = NumericNodeID(0, NodeIDBaseDataType)
+	retired.DataTypeKnown = false
+	retired.ValueRank = ValueRankAny
+	retired.AccessLevel, retired.AccessRightsKnown = accessLevelFor(nil)
+	retired.accessGeneration = version.ConnectionGeneration
+	s.nodes[key] = &retired
 }
 
 // nodeForObservation runs under the write lock and accounts for a reservation

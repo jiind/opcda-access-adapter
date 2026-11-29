@@ -145,3 +145,154 @@ func TestOlderDARegistrationCannotReplaceConfirmedMetadata(t *testing.T) {
 		t.Fatal("an earlier registration replaced current type or access metadata")
 	}
 }
+
+func TestInvalidHandleLetsNextExplicitWriteUseCurrentType(t *testing.T) {
+	const item opcda.DAItemID = "Vendor/Setpoint"
+	oldType := opcda.VTI4
+	oldRights := opcda.DAAccessRights{Raw: 2, Write: true}
+	oldVersion := opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 1}
+	runtime := &stubRuntime{
+		connectionGeneration: 1,
+		readResults: []opcda.ReadResult{{
+			ItemID: item, HRESULT: OPCEBadRights, HRESULTPresent: true,
+			CanonicalType: &oldType, AccessRights: &oldRights, RegistrationVersion: oldVersion,
+		}},
+		writeResults: []opcda.WriteResult{{
+			ItemID: item, HRESULT: OPCEInvalidHandle, HRESULTPresent: true,
+			CanonicalType: oldType, AccessRights: oldRights, RegistrationVersion: oldVersion,
+		}},
+	}
+	space := testAddressSpace(t)
+	service := dataServiceWithOneDAItem(t, space, runtime)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	id := ItemNodeID(item)
+	read, err := service.Read(ctx, readRequestFor(readValue(id)), now)
+	if err != nil || len(read.Results) != 1 || read.Results[0].Status != StatusBadNotReadable {
+		t.Fatalf("Read of the write-only item returned %v, error %v", read.Results, err)
+	}
+	write, err := service.Write(ctx, directWriteForTest(item, AttributeValue), now)
+	if err != nil || len(write.Results) != 1 || write.Results[0] != StatusBadNodeIdUnknown || runtime.writeCalls != 1 {
+		t.Fatalf("Write with the old registration returned %v, calls %d, error %v", write.Results, runtime.writeCalls, err)
+	}
+
+	node, exists := space.Node(id)
+	if !exists || node.DataTypeKnown || node.AccessRightsKnown || node.canonicalType != nil {
+		t.Fatal("the retired registration still decides the type or access level")
+	}
+	space.LearnFromRead(id, opcda.ReadResult{
+		ItemID: item, CanonicalType: &oldType, AccessRights: &oldRights, RegistrationVersion: oldVersion,
+	}, 1)
+	node, _ = space.Node(id)
+	if node.DataTypeKnown || node.AccessRightsKnown {
+		t.Fatal("a delayed sample restored metadata after the registration was retired")
+	}
+
+	if _, _, err := space.populateBranch(nil, nil, []opcda.BrowseEntry{{
+		Kind: opcda.BrowseEntryItem, Name: "Setpoint", ItemID: itemID(string(item)),
+		CanonicalType: &oldType, AccessRights: &oldRights,
+	}}, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	node, _ = space.Node(id)
+	if node.DataTypeKnown || node.AccessRightsKnown {
+		t.Fatal("Browse restored metadata from the retired registration")
+	}
+
+	// A later explicit request supplies the VARTYPE of the replacement item.
+	runtime.writeResults = []opcda.WriteResult{{
+		ItemID: item, HRESULTPresent: true, CanonicalType: opcda.VTR4, AccessRights: oldRights,
+		RegistrationVersion: opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 2},
+	}}
+	request := directWriteForTest(item, AttributeValue)
+	request.NodesToWrite[0].Value.Value = Variant{Type: BuiltInFloat, Value: float32(2)}
+	write, err = service.Write(ctx, request, now)
+	if err != nil || len(write.Results) != 1 || write.Results[0] != StatusGood || runtime.writeCalls != 2 {
+		t.Errorf("the next explicit Write did not reach DA with the replacement type: results %v, calls %d, error %v", write.Results, runtime.writeCalls, err)
+	}
+}
+
+func TestInvalidHandleFromEarlierRegistrationKeepsCurrentMetadata(t *testing.T) {
+	const item opcda.DAItemID = "Vendor/Setpoint"
+	currentType := opcda.VTR4
+	currentRights := &opcda.DAAccessRights{Raw: 3, Read: true, Write: true}
+	currentVersion := opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 2}
+	runtime := &stubRuntime{
+		connectionGeneration: 1,
+		readResults: []opcda.ReadResult{{
+			ItemID: item, CanonicalType: &currentType, AccessRights: currentRights,
+			HRESULTPresent: true, RegistrationVersion: currentVersion,
+			Value: &opcda.DAValue{ItemID: item, VarType: currentType, Value: float32(1), QualityRaw: QualityGood},
+		}},
+		writeResults: []opcda.WriteResult{{
+			ItemID: item, HRESULTPresent: true, HRESULT: OPCEInvalidHandle,
+			RegistrationVersion: opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 1},
+		}},
+	}
+	space := testAddressSpace(t)
+	service := dataServiceWithOneDAItem(t, space, runtime)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	id := ItemNodeID(item)
+	read, err := service.Read(ctx, readRequestFor(readValue(id)), now)
+	if err != nil || len(read.Results) != 1 || read.Results[0].Status != StatusGood {
+		t.Fatalf("Read returned %v, error %v", read.Results, err)
+	}
+	request := directWriteForTest(item, AttributeValue)
+	request.NodesToWrite[0].Value.Value = Variant{Type: BuiltInFloat, Value: float32(2)}
+	write, err := service.Write(ctx, request, now)
+	if err != nil || len(write.Results) != 1 || write.Results[0] != StatusBadNodeIdUnknown {
+		t.Fatalf("Write returned %v, error %v", write.Results, err)
+	}
+	node, ok := space.Node(id)
+	if !ok || node.registrationVersion != currentVersion || !node.DataTypeKnown || !node.AccessRightsKnown {
+		t.Fatal("an invalid handle for the earlier registration cleared the current metadata")
+	}
+}
+
+func TestInvalidHandleFromReadRetiresRegistrationMetadata(t *testing.T) {
+	const item opcda.DAItemID = "Vendor/ReadOnly"
+	originalType := opcda.VTI4
+	newType := opcda.VTR4
+	readOnly := &opcda.DAAccessRights{Raw: 1, Read: true}
+	original := opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 1}
+	replacement := opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 2}
+	runtime := &stubRuntime{connectionGeneration: 1}
+	space := testAddressSpace(t)
+	service := dataServiceWithOneDAItem(t, space, runtime)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	id := ItemNodeID(item)
+
+	read := func(source opcda.ReadResult, want StatusCode) {
+		t.Helper()
+		runtime.readResults = []opcda.ReadResult{source}
+		response, err := service.Read(ctx, readRequestFor(readValue(id)), now)
+		if err != nil || len(response.Results) != 1 || response.Results[0].Status != want {
+			t.Fatalf("Read returned %v, error %v, want %s", response.Results, err, want.Hex())
+		}
+	}
+	read(opcda.ReadResult{
+		ItemID: item, CanonicalType: &originalType, AccessRights: readOnly,
+		HRESULTPresent: true, RegistrationVersion: original,
+		Value: &opcda.DAValue{ItemID: item, VarType: originalType, Value: int32(1), QualityRaw: QualityGood},
+	}, StatusGood)
+	read(opcda.ReadResult{
+		ItemID: item, CanonicalType: &originalType, AccessRights: readOnly,
+		HRESULTPresent: true, HRESULT: OPCEInvalidHandle, RegistrationVersion: original,
+	}, StatusBadNodeIdUnknown)
+	node, exists := space.Node(id)
+	if !exists || node.DataTypeKnown || node.AccessRightsKnown || node.registrationVersion != original {
+		t.Fatal("Read did not retire the registration's type and access metadata")
+	}
+	read(opcda.ReadResult{
+		ItemID: item, CanonicalType: &newType, AccessRights: readOnly,
+		HRESULTPresent: true, RegistrationVersion: replacement,
+		Value: &opcda.DAValue{ItemID: item, VarType: newType, Value: float32(1), QualityRaw: QualityGood},
+	}, StatusGood)
+	node, exists = space.Node(id)
+	if !exists || !node.DataTypeKnown || !node.DataType.Equal(NumericNodeID(0, NodeIDFloat)) ||
+		!node.AccessRightsKnown || node.registrationVersion != replacement || runtime.readCalls != 3 {
+		t.Fatal("the next explicit Read did not learn the replacement registration")
+	}
+}

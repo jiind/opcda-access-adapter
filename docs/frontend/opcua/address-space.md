@@ -582,6 +582,12 @@ also fails that node's Browse result and leaves discovery eligible for
 retry. A failed individual property in a successful lookup leaves just
 that fact unavailable.
 
+Each successful discovery refreshes the property nodes from the current
+DA inventory. A vendor property keeps its UA NodeID when its description or
+VARTYPE changes. Properties absent from the new inventory are retired and
+free their address-space slots. The full replacement has to fit the node
+budget before any nodes or references are changed.
+
 A population failure is reported for **that node alone**; other nodes in the
 same Browse request are unaffected, and a standard node needs no population at
 all.

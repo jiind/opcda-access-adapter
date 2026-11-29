@@ -116,7 +116,8 @@ func TestAPropertyNodeIdentifierNeedsBothHalves(t *testing.T) {
 		stringID string
 	}{
 		{"no separator at all", "property:EngineeringUnits"},
-		{"a separator with nothing after it", "property:EngineeringUnits" + propertyNodeSeparator},
+		{"an escaped identifier without an ItemID", "property:EngineeringUnits/"},
+		{"a legacy separator without an ItemID", "property:EngineeringUnits" + legacyPropertyNodeSeparator},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			id := NodeID{

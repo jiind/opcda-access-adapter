@@ -139,6 +139,12 @@ the active branch.
 [OPC UA Part 3 §8.2.4](https://reference.opcfoundation.org/specs/OPC-10000-3/8.2.4)
 · [OPC UA Part 8 §A.3.1](https://reference.opcfoundation.org/specs/OPC-10000-8/a-3-1)
 
+A property NodeID combines its Table A.1 name or DA PropertyID with the
+escaped owner ItemID. Long identifiers use a stable digest. The discovered
+node keeps the exact owner for property Read and the separate ItemID for
+Write when the source supplies one. Clients can also use an earlier property
+identifier for a direct Read or to resolve the discovered node.
+
 ## The namespace table's reserved entries
 
 OPC 10000-5 8.3.2 fixes the first two entries: "index 0 is reserved for the OPC

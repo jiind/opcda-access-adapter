@@ -287,6 +287,11 @@ and resolves through the active branch. Earlier branch identifiers are
 accepted for branches with a matching path and ItemID.
 [Branch identifier result](validation/compatibility.md#opc-ua-branch-identifier-encoding)
 
+OPC UA mapped and vendor property NodeIDs stay within the string identifier
+bounds and keep the exact DA owner and property binding. Earlier property
+identifiers still support direct Read.
+[Property identifier result](validation/compatibility.md#opc-ua-property-identifier-encoding)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

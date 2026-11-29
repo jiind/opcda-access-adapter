@@ -31,6 +31,11 @@ import (
 // that asserts immediately after activating a session is racing the connect.
 var errSourceNotConnected = errors.New("the adapter reports the DA source as not connected")
 
+func nodeIDWithinStringBounds(id opcua.NodeID) bool {
+	return id.Type != opcua.NodeIDTypeString || (utf8.ValidString(id.StringID) &&
+		utf8.RuneCountInString(id.StringID) <= 4096 && !strings.ContainsFunc(id.StringID, unicode.IsControl))
+}
+
 // sourceConnectBound is how long the probe waits for that connect. It is a
 // bound, not a sleep: the moment Browse succeeds the scenario continues, and a
 // source that never connects still fails the run.
@@ -1707,8 +1712,7 @@ func (c *client) validateAddressSpaceStructure(token opcua.ChannelSecurityToken,
 					}
 					branches++
 					id := reference.NodeID.NodeID
-					if id.Type == opcua.NodeIDTypeString &&
-						(utf8.RuneCountInString(id.StringID) > 4096 || strings.ContainsFunc(id.StringID, unicode.IsControl)) {
+					if !nodeIDWithinStringBounds(id) {
 						return fmt.Errorf("a DA branch returned a string NodeID outside the UA identifier bounds")
 					}
 					// A.3.1.2: the ItemId from GetItemID is part of a branch's

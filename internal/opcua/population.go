@@ -64,6 +64,20 @@ type populationKey struct {
 	generation uint64
 }
 
+type populationFlight struct {
+	done chan struct{}
+	err  error
+}
+
+func (flight *populationFlight) wait(ctx context.Context, operation string) error {
+	select {
+	case <-flight.done:
+		return flight.err
+	case <-ctx.Done():
+		return uacpError(StatusBadTimeout, "waiting for a concurrent %s was cancelled", operation)
+	}
+}
+
 // Populator fills the address space from DA Browse on demand.
 type Populator struct {
 	space   *AddressSpace
@@ -72,7 +86,7 @@ type Populator struct {
 
 	mu       sync.Mutex
 	browsed  map[populationKey]populationRecord
-	inflight map[populationKey]chan struct{}
+	inflight map[populationKey]*populationFlight
 }
 
 func NewPopulator(space *AddressSpace, runtime opcda.Runtime, limits PopulationLimits) (*Populator, error) {
@@ -87,7 +101,7 @@ func NewPopulator(space *AddressSpace, runtime opcda.Runtime, limits PopulationL
 		runtime:  runtime,
 		limits:   limits,
 		browsed:  make(map[populationKey]populationRecord),
-		inflight: make(map[populationKey]chan struct{}),
+		inflight: make(map[populationKey]*populationFlight),
 	}, nil
 }
 
@@ -117,15 +131,13 @@ func (p *Populator) ensureBranch(ctx context.Context, path []string, expected No
 		p.mu.Unlock()
 		return nil
 	}
-	if waiting, running := p.inflight[key]; running {
+	if flight, running := p.inflight[key]; running {
 		p.mu.Unlock()
 		// Another caller is already browsing this branch. Waiting for it costs
 		// one DA call instead of several identical ones queued behind each
 		// other on the runtime's owning thread.
-		select {
-		case <-waiting:
-		case <-ctx.Done():
-			return uacpError(StatusBadTimeout, "waiting for a concurrent browse was cancelled")
+		if err := flight.wait(ctx, "browse"); err != nil {
+			return err
 		}
 		// Re-check rather than assuming the other caller succeeded.
 		p.mu.Lock()
@@ -137,16 +149,22 @@ func (p *Populator) ensureBranch(ctx context.Context, path []string, expected No
 		return uacpError(StatusBadNotConnected, "a concurrent browse of this branch did not succeed")
 	}
 
-	done := make(chan struct{})
-	p.inflight[key] = done
+	flight := &populationFlight{done: make(chan struct{})}
+	p.inflight[key] = flight
 	p.mu.Unlock()
 
 	err := p.browse(ctx, path, id, key, now)
-	p.mu.Lock()
-	delete(p.inflight, key)
-	p.mu.Unlock()
-	close(done)
+	p.finishFlight(key, flight, err)
 	return err
+}
+
+func (p *Populator) finishFlight(key populationKey, flight *populationFlight, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// Closing done publishes the same source result to every waiting caller.
+	flight.err = err
+	delete(p.inflight, key)
+	close(flight.done)
 }
 
 func (p *Populator) populationKeyFor(ctx context.Context, id NodeID) populationKey {
@@ -259,12 +277,10 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 			p.mu.Unlock()
 			return nil
 		}
-		if waiting, running := p.inflight[key]; running {
+		if flight, running := p.inflight[key]; running {
 			p.mu.Unlock()
-			select {
-			case <-waiting:
-			case <-ctx.Done():
-				return uacpError(StatusBadTimeout, "waiting for a concurrent property discovery was cancelled")
+			if err := flight.wait(ctx, "property discovery"); err != nil {
+				return err
 			}
 			p.mu.Lock()
 			record, ok := p.browsed[key]
@@ -275,15 +291,12 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 			continue
 		}
 
-		done := make(chan struct{})
-		p.inflight[key] = done
+		flight := &populationFlight{done: make(chan struct{})}
+		p.inflight[key] = flight
 		p.mu.Unlock()
 
 		err := p.discoverItemProperties(ctx, itemID, key, now)
-		p.mu.Lock()
-		delete(p.inflight, key)
-		p.mu.Unlock()
-		close(done)
+		p.finishFlight(key, flight, err)
 		return err
 	}
 }

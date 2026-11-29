@@ -24,6 +24,7 @@
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
 | OPC UA Browse refresh and item access rights | [Browse refresh result](#opc-ua-browse-refresh-and-item-access-rights) |
 | OPC UA nested Browse and property refresh | [Browse and property result](#opc-ua-browse-and-property-refresh) |
+| OPC UA discovery shared by multiple sessions | [Shared discovery result](#opc-ua-shared-browse-and-property-discovery) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -41,8 +42,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #283 head `9551722fafd0c0579da55bdd65f248b0d3b541d6`, checked out as PR merge `6f917248a165d05ab32b5824698a784a8a410609`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA namespace configuration refusals, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46206391892/job/141169956640), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46206391892/job/141169956917) |
-| PR #283 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46206391890) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #286 head `81c6a2393c7445180c2e6b5a4e96aceb87208777`, checked out as PR merge `c1aa58e1dc6b331a52cac62a285520fb7e14bd02`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, the OPC UA analog deadband scenario, recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46208638783/job/141177061027), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46208638783/job/141177060763) |
+| PR #286 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46208638768) |
 
 ### Graybox on the Windows laptop
 
@@ -846,6 +847,27 @@ Go regressions also cover independent branch and property cache keys, a
 replacement branch ItemID, and discarding results when the DA connection
 changes. A new connection uses its own property inventory for scan rate and
 percent deadband decisions.
+
+The PR #286 Windows fixture also passed the existing analog scenario on 386
+and amd64. It discovered `EURange`, suppressed a change below the configured
+deadband, delivered a change above it, restored the fixture value, and released
+the monitored item and subscription.
+[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46208638783/job/141177061027),
+[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46208638783/job/141177060763)
+
+### OPC UA shared Browse and property discovery
+
+On 2026-11-29 KST, two asyncua 2.0.1 sessions using Python 3.15.2 on macOS
+arm64 issued simultaneous Browse requests against a scripted DA source. The
+source returned `REQUEST_LIMIT_EXCEEDED` during branch lookup and again in a
+separate item property lookup. In each of three comparisons the earlier
+adapter returned `Bad_TooManyOperations` to one session and `Bad_NotConnected`
+to the other. The corrected adapter returned `Bad_TooManyOperations` to both
+sessions for both operations. The probe printed status names only.
+
+The Go regression verifies one source call per pair, preservation of the
+underlying adapter error, independent cancellation of a waiting request, and a
+successful new attempt after refusal.
 
 ### OPC UA subscription result
 

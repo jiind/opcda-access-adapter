@@ -1346,6 +1346,25 @@ They also check that property discovery started before retirement returns
 `Bad_OutOfService` and a fresh discovery reaches DA. Both regressions passed
 100 race-detector repetitions on macOS arm64.
 
+An independent asyncua 2.0.1 client confirmed that a new percent deadband was
+refused after the scripted invalid handle and accepted after rediscovery of
+the replacement item's `EURange`. The full OPC Foundation DA 2.05a fixture
+passed on Windows 386 and amd64 for the same PR.
+[Windows fixture results](https://github.com/jiind/opcda-access-adapter/actions/runs/46238967016)
+
+### OPC UA item types after DA reconnect
+
+The Go regression changed an item's canonical type from an array to a scalar
+after reconnect. The frontend retained the old `DataType` and `ValueRank`
+and refused the next explicit Write without consulting DA.
+
+The corrected Go tests verify `BaseDataType` and `ValueRankAny` until the
+new connection supplies the type, exactly one DA call for the explicit typed
+Write, and property mapping after the source confirms the type. Both tests
+passed 100 race-detector repetitions on macOS arm64. An independent asyncua
+2.0.1 client also completed the explicit scalar Write on the scripted
+replacement connection and read back its new type and rank.
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

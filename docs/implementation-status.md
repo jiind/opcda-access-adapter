@@ -172,6 +172,11 @@ properties. The previous `EURange` cannot authorize a new percent deadband,
 and an in-flight discovery cannot restore the previous property inventory.
 [Property retirement tests](validation/compatibility.md#opc-ua-item-properties-after-da-registration-changes)
 
+An OPC UA item uses the canonical type and value rank of the current DA
+connection. After reconnect, a new explicit Write can supply the replacement
+type and a later Browse can map the properties of the new registration.
+[Reconnect type tests](validation/compatibility.md#opc-ua-item-types-after-da-reconnect)
+
 AddItems, Read, and Write pin their request buffers and COM output
 addresses during the call. The Windows regression grows the Go stack
 before the test callback reads the buffers and returns the results.

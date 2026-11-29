@@ -698,6 +698,12 @@ A Browse refresh retains those rights when it supplies no replacement. After a
 reconnect, Read, Write, and explicit monitor creation consult the current DA
 connection for rights it has yet to report.
 
+The canonical DA type also belongs to the connection that reported it. After
+reconnect, the item's type and rank are unknown until the new connection
+reports them. An explicit Write can supply a type through its Variant, and DA
+validates it against its current registration. Property discovery uses the
+canonical type available on the current connection.
+
 Results from a Browse or property discovery that observes a generation change
 are discarded. Read and new MonitoredItems use a discovered scan rate only in
 the connection that supplied it. A percent deadband requires an `EURange`

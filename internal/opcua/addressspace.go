@@ -190,7 +190,8 @@ type Node struct {
 	// mapping. The source typically supplies the type in an AddItems result.
 	DataTypeKnown bool
 	// canonicalType retains the exact DA VARTYPE for strictly typed Writes.
-	canonicalType *opcda.DAVarType
+	canonicalType  *opcda.DAVarType
+	typeGeneration uint64
 
 	// semanticProperties remembers what each semantic property last said, and
 	// semanticGeneration counts how often one of them was seen to change.
@@ -857,11 +858,13 @@ func browseEntryID(path []string, entry opcda.BrowseEntry) (NodeID, error) {
 
 func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, connectionGeneration uint64) *Node {
 	canonicalType := entry.CanonicalType
+	typeGeneration := connectionGeneration
 	keepRegistration := previous != nil && previous.registrationVersion.Sequence != 0 &&
 		previous.registrationVersion.ConnectionGeneration >= connectionGeneration
-	if previous != nil && (canonicalType == nil || keepRegistration) {
+	if previous != nil && (canonicalType == nil || keepRegistration || previous.typeGeneration > connectionGeneration) {
 		// A fresh Browse normally omits the type that AddItems supplied.
 		canonicalType = previous.canonicalType
+		typeGeneration = previous.typeGeneration
 	}
 	node := &Node{
 		ID:                   id,
@@ -907,6 +910,7 @@ func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, 
 	}
 	if canonicalType != nil {
 		applyDAVariableType(node, *canonicalType)
+		node.typeGeneration = typeGeneration
 	}
 	node.AccessLevel, node.AccessRightsKnown = accessLevelFor(entry.AccessRights)
 	node.accessGeneration = connectionGeneration
@@ -951,6 +955,16 @@ func (node *Node) accessLevelAtGeneration(connectionGeneration uint64) (byte, bo
 		return accessLevelFor(nil)
 	}
 	return node.AccessLevel, node.AccessRightsKnown
+}
+
+// typeAtGeneration returns the canonical DA type and its UA representation.
+// The type of an ordinary DA item applies only to the connection that reported it.
+func (node *Node) typeAtGeneration(connectionGeneration uint64) (*opcda.DAVarType, NodeID, int32) {
+	if node.canonicalType != nil && node.typeGeneration != connectionGeneration &&
+		node.ItemID != "" && !node.IsItemPropertyNode() {
+		return nil, NumericNodeID(0, NodeIDBaseDataType), ValueRankAny
+	}
+	return node.canonicalType, node.DataType, node.ValueRank
 }
 
 func (node *Node) deniesAccess(access byte, connectionGeneration uint64) bool {
@@ -1025,7 +1039,7 @@ func (s *AddressSpace) retireItemRegistrationLocked(id NodeID, version opcda.Ite
 		return
 	}
 	current := node.registrationVersion
-	if version.ConnectionGeneration < max(node.accessGeneration, current.ConnectionGeneration) ||
+	if version.ConnectionGeneration < max(node.populationGeneration, node.accessGeneration, node.typeGeneration, current.ConnectionGeneration) ||
 		(version.ConnectionGeneration == current.ConnectionGeneration && version.Sequence < current.Sequence) {
 		return
 	}
@@ -1033,6 +1047,7 @@ func (s *AddressSpace) retireItemRegistrationLocked(id NodeID, version opcda.Ite
 	// Keep the retired version so an earlier result cannot restore its metadata.
 	retired.registrationVersion = version
 	retired.canonicalType = nil
+	retired.typeGeneration = version.ConnectionGeneration
 	retired.DataType = NumericNodeID(0, NodeIDBaseDataType)
 	retired.DataTypeKnown = false
 	retired.ValueRank = ValueRankAny
@@ -1085,12 +1100,13 @@ func (s *AddressSpace) learnItemMetadata(node *Node, canonicalType *opcda.DAVarT
 		connectionGeneration = version.ConnectionGeneration
 	}
 	current := node.registrationVersion
-	if connectionGeneration < max(node.accessGeneration, current.ConnectionGeneration) ||
+	if connectionGeneration < max(node.populationGeneration, node.accessGeneration, node.typeGeneration, current.ConnectionGeneration) ||
 		(connectionGeneration == current.ConnectionGeneration && current.Sequence != 0 && version.Sequence <= current.Sequence) {
 		// A callback or Read can arrive after a newer AddItems result.
 		return
 	}
-	learnType := canonicalType != nil && (node.canonicalType == nil || *node.canonicalType != *canonicalType)
+	typeChanged := canonicalType != nil && node.canonicalType != nil && *node.canonicalType != *canonicalType
+	learnType := canonicalType != nil && (node.canonicalType == nil || typeChanged || connectionGeneration != node.typeGeneration)
 	learnRights := rights != nil && (version.Sequence != 0 || !node.AccessRightsKnown || connectionGeneration > node.accessGeneration)
 	if !learnType && !learnRights && !node.unconfirmedDirectItem && version.Sequence == 0 {
 		return
@@ -1103,10 +1119,11 @@ func (s *AddressSpace) learnItemMetadata(node *Node, canonicalType *opcda.DAVarT
 		enriched.registrationVersion = version
 	}
 	if learnType {
-		if node.canonicalType != nil {
+		if typeChanged {
 			s.clearItemProperties(&enriched)
 		}
 		applyDAVariableType(&enriched, *canonicalType)
+		enriched.typeGeneration = connectionGeneration
 	}
 	if learnRights {
 		enriched.AccessLevel, enriched.AccessRightsKnown = accessLevelFor(rights)

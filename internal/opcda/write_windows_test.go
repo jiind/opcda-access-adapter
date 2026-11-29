@@ -3,10 +3,36 @@
 package opcda
 
 import (
+	"context"
 	"encoding/binary"
 	"math"
 	"testing"
 )
+
+func TestWriteValuesChecksConnectionBeforeRegistration(t *testing.T) {
+	const generation = 2
+	const currentItem DAItemID = "Fixture/Current"
+	session := &daThreadSession{generation: generation, registrations: newRegistrationCache(1, generation)}
+	if !session.registrations.put(itemRegistration{ItemID: currentItem, CanonicalType: VTI4, Generation: generation}) {
+		t.Fatal("could not seed the current registration")
+	}
+	results, err := session.writeValues(context.Background(), []WriteItem{
+		{ItemID: "Fixture/Previous", VarType: VTI4, Value: int32(1), RequiredConnectionGeneration: 1},
+		{ItemID: currentItem, VarType: VTR4, Value: float32(1)},
+		{ItemID: currentItem, VarType: VTR4, Value: float32(1), RequiredConnectionGeneration: generation},
+	}, testArrayLimits(1024))
+	if err != nil || len(results) != 3 {
+		t.Fatalf("writeValues returned %d results, error %v", len(results), err)
+	}
+	if result := results[0]; result.ItemID != "Fixture/Previous" || result.ErrorCode != string(CodeRuntimeUnavailable) || result.HRESULTPresent {
+		t.Error("the stale property result lost its ItemID or refusal code")
+	}
+	for _, result := range results[1:] {
+		if result.ItemID != currentItem || result.ErrorCode != string(CodeTypeMismatch) {
+			t.Error("the current item did not reach canonical type validation")
+		}
+	}
+}
 
 func TestEncodeWriteVariantPreservesScalarWidths(t *testing.T) {
 	tests := []struct {

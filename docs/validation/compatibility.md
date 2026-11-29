@@ -28,6 +28,7 @@
 | OPC UA branches removed and reintroduced during Browse | [Branch removal result](#opc-ua-removed-and-reintroduced-browse-branches) |
 | OPC UA retry after failure reading property values | [Property lookup result](#opc-ua-retry-after-property-value-lookup-failure) |
 | OPC UA property metadata refresh and retirement | [Property inventory result](#opc-ua-vendor-property-refresh-and-retirement) |
+| OPC UA Write through a property after reconnect | [Property Write result](#opc-ua-property-write-after-a-da-connection-change) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -45,8 +46,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #289 head `d1203d25b3f0963376e50cfbce0b001c643c52f4`, checked out as PR merge `6ecd4a2`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46210276763/job/141182214502), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46210276763/job/141182214268) |
-| PR #289 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46210276754) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #290 head `70255d6be1460b25d8b27d866fdc9fa942b4724a`, checked out as PR merge `9d9db32`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46210704863/job/141183545702), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46210704863/job/141183545823) |
+| PR #290 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46210704864) |
 
 ### Graybox on the Windows laptop
 
@@ -922,6 +923,22 @@ The Go regressions verify reuse of retired property slots after a reconnect.
 They also verify that a refused replacement leaves the previous inventory
 intact with no partial attachment. Both passed 100 repetitions under the
 race detector.
+
+### OPC UA property Write after a DA connection change
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+used an in-memory DA fixture with Write explicitly enabled. The next
+connection exposed a different DA ItemID for the same PropertyID. In
+three comparisons, the earlier adapter accepted a Write through the cached
+property and changed the previous item. The corrected adapter returned
+`Bad_NotConnected` and preserved that item. A Browse of the owning item
+then discovered the current mapping, and a new typed Write changed the
+current target. The probe restored the fixture values and recorded statuses
+and confirmation flags only.
+
+The OPC UA regression passed 100 repetitions under the race detector. A
+Windows unit regression checks that a stale request row is refused before
+DA registration while the current rows reach canonical type validation.
 
 ### OPC UA subscription result
 

@@ -266,6 +266,11 @@ NodeIDs and retires properties removed from the source inventory. A replacement
 can reuse retired slots, including after a DA reconnect.
 [Property inventory result](validation/compatibility.md#opc-ua-vendor-property-refresh-and-retirement)
 
+OPC UA property Write uses the exact ItemID discovered in the current DA
+connection. A stale property mapping returns `Bad_NotConnected`, including
+when the connection changes before a queued Write reaches the DA thread.
+[Property Write result](validation/compatibility.md#opc-ua-property-write-after-a-da-connection-change)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

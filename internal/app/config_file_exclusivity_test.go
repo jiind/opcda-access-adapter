@@ -37,7 +37,7 @@ const testSource = `"source":{"clsid":"{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}"}`
 const storedOPCUAEndpoint = `"opcua":{` +
 	`"endpointUrl":"opc.tcp://127.0.0.1:4840",` +
 	`"applicationUri":"urn:example:adapter",` +
-	`"namespaceUri":"urn:example:adapter",` +
+	`"namespaceUri":"urn:example:adapter:source",` +
 	`"securityPolicyUri":"http://opcfoundation.org/UA/SecurityPolicy#None",` +
 	`"transportProfileUri":"http://opcfoundation.org/UA-Profile/Transport/uatcp-uasc-uabinary",` +
 	`"sourceFolderName":"Source"}`

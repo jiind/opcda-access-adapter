@@ -78,6 +78,10 @@ the advertised URL are configured separately.
 [client address](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.3),
 [Hello message](https://reference.opcfoundation.org/specs/OPC-10000-6/7.1.2)
 
+Choose distinct application and source namespace URIs. The adapter reserves
+`http://opcfoundation.org/UA/` for standard nodes.
+[OPC UA namespace table](https://reference.opcfoundation.org/specs/OPC-10000-5/6.3.1)
+
 The two profile URIs are not defaulted because OPC 10000-7 does not list them:
 its clause 1 points to the online database at
 <https://profiles.opcfoundation.org/> instead. There is no pinned document to

@@ -463,5 +463,9 @@ func (config OPCUAFrontendConfig) validate() error {
 	if config.SourceFolderName == "" {
 		return fmt.Errorf("the OPC UA frontend requires a source folder name")
 	}
-	return nil
+	return (opcua.AddressSpaceConfig{
+		ApplicationURI:   config.ApplicationURI,
+		NamespaceURI:     config.NamespaceURI,
+		SourceFolderName: config.SourceFolderName,
+	}).ValidateForConfiguration()
 }

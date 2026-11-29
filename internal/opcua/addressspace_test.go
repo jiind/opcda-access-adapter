@@ -456,9 +456,12 @@ func TestAddressSpaceConfigValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, config := range map[string]AddressSpaceConfig{
-		"no namespace uri":   {ApplicationURI: "urn:server", SourceFolderName: "Source"},
-		"no application uri": {NamespaceURI: "urn:x", SourceFolderName: "Source"},
-		"no folder name":     {NamespaceURI: "urn:x"},
+		"no namespace uri":         {ApplicationURI: "urn:server", SourceFolderName: "Source"},
+		"no application uri":       {NamespaceURI: "urn:x", SourceFolderName: "Source"},
+		"no folder name":           {NamespaceURI: "urn:x", ApplicationURI: "urn:server"},
+		"shared namespace uri":     {NamespaceURI: "urn:server", ApplicationURI: "urn:server", SourceFolderName: "Source"},
+		"reserved namespace uri":   {NamespaceURI: "http://opcfoundation.org/UA/", ApplicationURI: "urn:server", SourceFolderName: "Source"},
+		"reserved application uri": {NamespaceURI: "urn:x", ApplicationURI: "http://opcfoundation.org/UA/", SourceFolderName: "Source"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := config.ValidateForConfiguration(); err == nil {

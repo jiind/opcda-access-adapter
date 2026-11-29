@@ -15,6 +15,7 @@
 | Windows Service failed start and same-config retry | [Service rollback result](#windows-service-startup-rollback-and-retry) |
 | HTTP and gRPC Windows Service automatic port selection | [Assigned port result](#windows-service-automatic-port-assignment) |
 | OPC UA advertised endpoint validation | [Endpoint URL result](#opc-ua-advertised-endpoint-url-validation) |
+| OPC UA namespace URI validation | [Namespace URI result](#opc-ua-namespace-uri-validation) |
 | OPC UA Hello resource validation | [Connection result](#opc-ua-hello-endpoint-resource-validation) |
 | OPC UA session response limit | [Session response result](#opc-ua-session-response-body-limit) |
 | OPC UA transport reactivation with a live DA source | [Transport reactivation result](#opc-ua-transport-reactivation-with-a-live-da-source) |
@@ -38,8 +39,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #282 head `5558db4876861cdc28095a51849355b62c480b4c`, checked out as PR merge `69dfc5cda95987bd9ae706ea63710c0b37d1148f`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed HTTP, gRPC, OPC UA, and MCP checks, including explicit UA reactivation, asyncua automatic reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46205654549/job/141167618069), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46205654549/job/141167618299) |
-| PR #282 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46205654535) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #283 head `9551722fafd0c0579da55bdd65f248b0d3b541d6`, checked out as PR merge `6f917248a165d05ab32b5824698a784a8a410609`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA namespace configuration refusals, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46206391892/job/141169956640), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46206391892/job/141169956917) |
+| PR #283 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46206391890) |
 
 ### Graybox on the Windows laptop
 
@@ -690,6 +691,31 @@ The file and both fields in the GetEndpoints response preserved the exact
 URL. The probe opened a session and read real DA fixture items.
 Both jobs reported `OPCUA_ADVERTISED_ENDPOINT_REFUSAL_PASS` and
 `OPCUA_SERVICE_ADVERTISED_ENDPOINT_PASS`.
+
+### OPC UA namespace URI validation
+
+On 2026-11-29 KST, PR #283 head
+`9551722fafd0c0579da55bdd65f248b0d3b541d6` ran as PR merge
+`6f917248a165d05ab32b5824698a784a8a410609` on Windows Server 2025 with
+the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1`.
+[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46206391892/job/141169956640),
+[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46206391892/job/141169956917)
+
+Each job verified a saved OPC UA configuration with distinct URIs by running
+it as a Windows Service and completing a fixture Read. Guided setup, saved
+foreground run, and service installation then each refused the same three
+namespace collisions. The cases covered equal application and source URIs,
+an application URI matching the standard namespace, and a source URI
+matching the standard namespace. All 18 refusals produced the expected
+diagnostic. Guided setup left no file and service installation left no
+registered service. Both jobs emitted `OPCUA_NAMESPACE_URI_REFUSAL_PASS`.
+
+In a separate local check using the scripted DA source, asyncua resolved a
+duplicate application and source URI to index 1 and received
+`Bad_NodeIdUnknown` for the item. Addressing the same item at index 2 returned
+`Good`. The adapter serves DA items at index 2 and reserves indices 0 and 1
+for the OPC UA standard and application namespaces.
+[OPC UA namespace table](https://reference.opcfoundation.org/specs/OPC-10000-5/6.3.1)
 
 ### OPC UA Hello endpoint resource validation
 

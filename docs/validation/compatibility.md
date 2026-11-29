@@ -38,6 +38,7 @@
 | OPC UA vendor property BrowseName uniqueness and bounds | [Vendor property name result](#opc-ua-vendor-property-browsenames) |
 | OPC UA configured source folder BrowseName | [Configured name result](#opc-ua-configured-source-folder-browsename) |
 | OPC UA BrowseNames reported by DA discovery | [DA BrowseName result](#opc-ua-browsenames-from-da-discovery) |
+| OPC UA Browse validation before DA discovery | [Browse validation result](#opc-ua-browse-validation-before-discovery) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -55,8 +56,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #299 head `359e1d6de074f93ca4b57dfd1c649b564da4e2c3`, checked out as PR merge `d0fa140`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, analog property BrowseName checks and deadband, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46215316422/job/141197976443), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46215316422/job/141197976215) |
-| PR #299 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46215316326) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #300 head `1244726f3d3fb181e8198472723a8ea8c7e650b1`, checked out as PR merge `812a42a`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, DA BrowseName checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46227504862/job/141235747267), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46227504862/job/141235747363) |
+| PR #300 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46227504856) |
 
 ### Graybox on the Windows laptop
 
@@ -1089,6 +1090,23 @@ DisplayName and the legal DA BrowseNames matched the source text.
 Three Go tests passed 100 race-detector repetitions. The new regression
 also checked the exact path and ItemID received by the DA runtime.
 [OPC UA Part 3 §8.3](https://reference.opcfoundation.org/specs/OPC-10000-3/8.3)
+
+Both Windows jobs for PR #300 verified the BrowseName bounds of the three
+named branches and eight leaves of the pinned OPC Foundation DA server.
+The jobs recorded `qualifiedNames=true` in their address-space results.
+
+### OPC UA Browse validation before discovery
+
+On 2026-11-29 KST, a Go regression compared Browse results with a connected
+and a disconnected scripted DA source. The earlier adapter consulted the
+source for a description with an invalid direction or reference type. A
+source failure could replace the description's status. The corrected
+adapter returned `Bad_BrowseDirectionInvalid` or `Bad_ReferenceTypeIdInvalid`
+without querying DA for that description. A valid description in the same
+request still consulted DA and kept its result in order. The regression
+also checked rejected item property discovery and passed 100 race-detector
+repetitions.
+[OPC UA Part 4 §5.9.2](https://reference.opcfoundation.org/specs/OPC-10000-4/5.9.2)
 
 ### OPC UA subscription result
 

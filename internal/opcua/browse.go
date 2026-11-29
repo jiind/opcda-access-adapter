@@ -532,16 +532,7 @@ func (s *BrowseService) browse(ctx context.Context, session string, request Brow
 	results := make([]BrowseResult, 0, len(request.NodesToBrowse))
 	newPoints := 0
 	for _, description := range request.NodesToBrowse {
-		// The branch is filled from the source before it is read, so a client
-		// sees the source's current contents rather than a stale snapshot. A
-		// population failure is reported for that node alone; the other nodes
-		// in the same request are unaffected.
-		node, err := s.ensurePopulated(ctx, description.NodeID, now)
-		if err != nil {
-			results = append(results, BrowseResult{StatusCode: statusForPopulationError(err)})
-			continue
-		}
-		result := s.browseNode(description, node)
+		result := s.browseNode(ctx, description, now)
 		if len(result.References) > maximum {
 			// Only retain the reference tails that could receive a continuation
 			// point. The number of nodes in this request can exceed that bound.
@@ -591,14 +582,13 @@ func (s *BrowseService) browse(ctx context.Context, session string, request Brow
 	return response, err
 }
 
-// ensurePopulated returns the branch snapshot that was browsed. A later
-// address-space lookup might find a replacement with the same NodeID.
-func (s *BrowseService) ensurePopulated(ctx context.Context, id NodeID, now time.Time) (*Node, error) {
+// ensurePopulated returns the node after discovery. For a branch it returns
+// the exact refreshed snapshot because the same NodeID can have a new binding.
+func (s *BrowseService) ensurePopulated(ctx context.Context, node *Node, kind NodeKind, now time.Time) (*Node, error) {
 	if s.populator == nil {
-		return nil, nil
+		return node, nil
 	}
-	node, kind := s.space.ClassifyNode(id)
-	if node != nil && node.branch != nil {
+	if node.branch != nil {
 		return s.populator.ensureBranch(ctx, node.branch.path, node.ID, now)
 	}
 	// Browsing a source variable is a client asking what it has, and OPC
@@ -606,9 +596,12 @@ func (s *BrowseService) ensurePopulated(ctx context.Context, id NodeID, now time
 	// here rather than when the item node is created, so an item nobody browses
 	// costs no call to the source.
 	if kind == NodeKindItem {
-		return nil, s.populator.EnsureItemProperties(ctx, node.ItemID, now)
+		if err := s.populator.EnsureItemProperties(ctx, node.ItemID, now); err != nil {
+			return nil, err
+		}
+		node, _ = s.space.Node(node.ID)
 	}
-	return nil, nil
+	return node, nil
 }
 
 // statusForPopulationError keeps a CodecError's own status and maps a DA
@@ -621,24 +614,26 @@ func statusForPopulationError(err error) StatusCode {
 	return statusForRuntimeError(err)
 }
 
-func (s *BrowseService) browseNode(description BrowseDescription, node *Node) BrowseResult {
-	// Table 112's INVALID and anything outside the enumeration alike: neither
-	// names a direction to browse in.
+func (s *BrowseService) browseNode(ctx context.Context, description BrowseDescription, now time.Time) BrowseResult {
+	// Validate the description before consulting DA so each result reports
+	// the Browse error independently of the source's availability.
 	if !description.BrowseDirection.Valid() {
 		return BrowseResult{StatusCode: StatusBadBrowseDirectionInvalid}
 	}
+	node, kind := s.space.ClassifyNode(description.NodeID)
 	if node == nil {
-		var ok bool
-		node, ok = s.space.Node(description.NodeID)
-		if !ok {
-			return BrowseResult{StatusCode: StatusBadNodeIdUnknown}
-		}
+		return BrowseResult{StatusCode: StatusBadNodeIdUnknown}
 	}
-	// Table 34: an unspecified referenceTypeId returns all references. A
-	// specified one that names no reference type is an error rather than a
-	// filter that silently matches nothing.
+	// Table 34 permits a null referenceTypeId to select all reference types.
 	if !description.ReferenceTypeID.IsNull() && !s.isKnownReferenceType(description.ReferenceTypeID) {
 		return BrowseResult{StatusCode: StatusBadReferenceTypeIDInvalid}
+	}
+	node, err := s.ensurePopulated(ctx, node, kind, now)
+	if err != nil {
+		return BrowseResult{StatusCode: statusForPopulationError(err)}
+	}
+	if node == nil {
+		return BrowseResult{StatusCode: StatusBadNodeIdUnknown}
 	}
 
 	references := node.References

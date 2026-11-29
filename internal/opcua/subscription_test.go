@@ -104,6 +104,7 @@ func (r *subscribingRuntime) Subscribe(_ context.Context, request opcda.Subscrib
 	}
 	r.nextID++
 	created := newFakeDASubscription(opcda.SubscriptionID(string(rune('a' + r.nextID))))
+	created.info.ConnectionGeneration = r.connectionGeneration
 	for _, itemID := range request.Items {
 		item, ok := r.itemResults[itemID]
 		if !ok {
@@ -2509,6 +2510,38 @@ func TestAnUnreadableItemAloneNeedsNoGroup(t *testing.T) {
 	notifications := publishOnce(t, service, channelEpoch)
 	if len(notifications) != 1 || notifications[0].Value.Status != StatusBadNotReadable {
 		t.Fatalf("notifications = %v", notifications)
+	}
+}
+
+func TestAnExplicitMonitorUsesNewConnectionRights(t *testing.T) {
+	runtime := &subscribingRuntime{}
+	service, space := testSubscriptionService(t, runtime)
+	nodeID := ItemNodeID("Test/Closed")
+	monitorItem(t, service, createSubscription(t, service), nodeID, 1)
+	denied := publishOnce(t, service, channelEpoch)
+	if len(denied) != 1 || denied[0].Value.Status != StatusBadNotReadable || runtime.latest() != nil {
+		t.Fatal("the first connection did not refuse monitoring of its write-only item")
+	}
+
+	runtime.connectionGeneration++
+	monitorItem(t, service, createSubscription(t, service), nodeID, 2)
+	group := runtime.latest()
+	if group == nil || group.Info().ConnectionGeneration != runtime.connectionGeneration {
+		t.Fatal("an explicit monitor did not reach the new DA connection")
+	}
+	value := daNotification("Test/Closed", 1, QualityGood)
+	value.AccessRights = &opcda.DAAccessRights{Raw: 1, Read: true}
+	group.push(value)
+	delivered := publishOnce(t, service, channelEpoch.Add(time.Second))
+	if len(delivered) != 1 || delivered[0].ClientHandle != 2 || delivered[0].Value.Status != StatusGood {
+		t.Fatal("the monitor did not deliver the new connection's notification")
+	}
+	node, ok := space.Node(nodeID)
+	if !ok {
+		t.Fatal("the monitored DA node is absent")
+	}
+	if level, known := node.accessLevelAtGeneration(runtime.connectionGeneration); !known || level != AccessLevelCurrentRead {
+		t.Fatalf("new connection rights = %d, known=%t", level, known)
 	}
 }
 

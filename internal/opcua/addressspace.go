@@ -2,6 +2,7 @@ package opcua
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -186,6 +187,7 @@ type Node struct {
 	// AddItems, not in Browse, so a browsed item usually arrives without them.
 	AccessLevel       byte
 	AccessRightsKnown bool
+	accessGeneration  uint64
 	// DataTypeKnown records whether the canonical DA type has a concrete UA
 	// mapping. The source typically supplies the type in an AddItems result.
 	DataTypeKnown bool
@@ -704,6 +706,10 @@ func (s *AddressSpace) ResolveVariable(id NodeID, maxNodes int) (*Node, bool) {
 // path names. It replaces whatever that node previously referenced, so a
 // re-browse reflects the source rather than accumulating stale nodes.
 func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry) error {
+	return s.populateBranch(path, entries, math.MaxInt, 0)
+}
+
+func (s *AddressSpace) populateBranch(path []string, entries []opcda.BrowseEntry, maxNodes int, connectionGeneration uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -714,13 +720,33 @@ func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry
 	if len(path) > 0 {
 		known, ok := s.branchIDs[branchPathKey(path)]
 		if !ok {
-			return fmt.Errorf("browse path %v has no node", path)
+			return uacpError(StatusBadInternalError, "browse path %v has no node", path)
 		}
 		parentID = known
 	}
 	parent, ok := s.nodes[nodeKey(parentID)]
 	if !ok {
-		return fmt.Errorf("browse path %v has no node", path)
+		return uacpError(StatusBadInternalError, "browse path %v has no node", path)
+	}
+
+	// Count distinct additions while holding the same lock as the update.
+	// A refresh or another reference to an existing node uses no extra slot.
+	remaining := maxNodes - (len(s.nodes) - s.standardNodeCount)
+	ids := make([]NodeID, len(entries))
+	newKeys := make(map[string]struct{})
+	for index, entry := range entries {
+		id, err := browseEntryID(path, entry)
+		if err != nil {
+			return uacpError(StatusBadInternalError, "%s", err.Error())
+		}
+		ids[index] = id
+		key := nodeKey(id)
+		if _, exists := s.nodes[key]; !exists {
+			newKeys[key] = struct{}{}
+			if len(newKeys) > remaining {
+				return uacpError(StatusBadTooManyOperations, "the address space would exceed its %d node limit", maxNodes)
+			}
+		}
 	}
 
 	// Keep the inverse references that lead back up; replace the forward ones.
@@ -732,12 +758,11 @@ func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry
 	}
 	parent.References = retained
 
-	for _, entry := range entries {
-		child, err := s.nodeForEntry(path, entry)
-		if err != nil {
-			return err
-		}
-		s.nodes[nodeKey(child.ID)] = child
+	for index, entry := range entries {
+		id := ids[index]
+		key := nodeKey(id)
+		child := nodeForEntry(id, entry, s.nodes[key], connectionGeneration)
+		s.nodes[key] = child
 		if entry.Kind == opcda.BrowseEntryBranch {
 			childPath := append(append([]string(nil), path...), entry.Name)
 			s.branchIDs[branchPathKey(childPath)] = child.ID
@@ -757,57 +782,61 @@ func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry
 	return nil
 }
 
-func (s *AddressSpace) nodeForEntry(path []string, entry opcda.BrowseEntry) (*Node, error) {
+func browseEntryID(path []string, entry opcda.BrowseEntry) (NodeID, error) {
 	if entry.Name == "" {
-		return nil, fmt.Errorf("a browse entry carried no name")
+		return NodeID{}, fmt.Errorf("a browse entry carried no name")
 	}
-	// BrowseName and DisplayName come from what DA Browse returned. Design
-	// §35.2 forbids tidying them: no case changes and no delimiter rewriting.
-	name := QualifiedName{Namespace: AdapterNamespaceIndex, Name: entry.Name}
-	display := LocalizedText{Text: entry.Name}
-
 	switch entry.Kind {
 	case opcda.BrowseEntryBranch:
 		childPath := append(append([]string(nil), path...), entry.Name)
-		return &Node{
-			ID:             BranchNodeID(childPath, entry.ItemID),
-			Class:          NodeClassObject,
-			BrowseName:     name,
-			DisplayName:    display,
-			TypeDefinition: NumericNodeID(0, NodeIDFolderType),
-		}, nil
+		return BranchNodeID(childPath, entry.ItemID), nil
 	case opcda.BrowseEntryItem:
 		if entry.ItemID == nil {
-			return nil, fmt.Errorf("a browse item carried no ItemID")
+			return NodeID{}, fmt.Errorf("a browse item carried no ItemID")
 		}
-		node := &Node{
-			ID:          ItemNodeID(*entry.ItemID),
-			Class:       NodeClassVariable,
-			BrowseName:  name,
-			DisplayName: display,
-			// The Annex A.3.1.3 floor, until the item's properties are known.
-			TypeDefinition: NumericNodeID(0, NodeIDDataItemType),
-			ValueRank:      ValueRankAny,
-			ItemID:         *entry.ItemID,
-			// A type the mapping cannot express is reported as the abstract
-			// base type rather than guessed at.
-			DataType: NumericNodeID(0, NodeIDBaseDataType),
-		}
-		canonicalType := entry.CanonicalType
-		if canonicalType == nil {
-			// A fresh Browse normally omits the type that AddItems supplied.
-			if previous := s.nodes[nodeKey(node.ID)]; previous != nil {
-				canonicalType = previous.canonicalType
-			}
-		}
-		if canonicalType != nil {
-			applyDAVariableType(node, *canonicalType)
-		}
-		node.AccessLevel, node.AccessRightsKnown = accessLevelFor(entry.AccessRights)
-		return node, nil
+		return ItemNodeID(*entry.ItemID), nil
 	default:
-		return nil, fmt.Errorf("browse entry kind %q is not known", entry.Kind)
+		return NodeID{}, fmt.Errorf("browse entry kind %q is not known", entry.Kind)
 	}
+}
+
+func nodeForEntry(id NodeID, entry opcda.BrowseEntry, previous *Node, connectionGeneration uint64) *Node {
+	// BrowseName and DisplayName come from what DA Browse returned. Design
+	// §35.2 forbids tidying them: no case changes and no delimiter rewriting.
+	node := &Node{
+		ID:          id,
+		BrowseName:  QualifiedName{Namespace: AdapterNamespaceIndex, Name: entry.Name},
+		DisplayName: LocalizedText{Text: entry.Name},
+	}
+	if entry.Kind == opcda.BrowseEntryBranch {
+		node.Class = NodeClassObject
+		node.TypeDefinition = NumericNodeID(0, NodeIDFolderType)
+		return node
+	}
+
+	node.Class = NodeClassVariable
+	node.ItemID = *entry.ItemID
+	// Annex A.3.1.3 describes the default until item properties are known.
+	node.TypeDefinition = NumericNodeID(0, NodeIDDataItemType)
+	node.ValueRank = ValueRankAny
+	node.DataType = NumericNodeID(0, NodeIDBaseDataType)
+	canonicalType := entry.CanonicalType
+	if canonicalType == nil && previous != nil {
+		// A fresh Browse normally omits the type that AddItems supplied.
+		canonicalType = previous.canonicalType
+	}
+	if canonicalType != nil {
+		applyDAVariableType(node, *canonicalType)
+	}
+	node.AccessLevel, node.AccessRightsKnown = accessLevelFor(entry.AccessRights)
+	node.accessGeneration = connectionGeneration
+	if previous != nil && previous.AccessRightsKnown &&
+		(entry.AccessRights == nil || previous.accessGeneration > connectionGeneration) {
+		node.AccessLevel = previous.AccessLevel
+		node.AccessRightsKnown = true
+		node.accessGeneration = previous.accessGeneration
+	}
+	return node
 }
 
 // accessLevelFor maps DA access rights onto the UA access level and reports
@@ -834,6 +863,22 @@ func accessLevelFor(rights *opcda.DAAccessRights) (byte, bool) {
 	return level, true
 }
 
+// accessLevelAtGeneration uses DA item rights only for the connection that
+// reported them. Standard nodes and property nodes have their own access level.
+func (node *Node) accessLevelAtGeneration(connectionGeneration uint64) (byte, bool) {
+	if node.accessGeneration != connectionGeneration {
+		if _, isDAItem := ItemIDForNode(node.ID); isDAItem {
+			return accessLevelFor(nil)
+		}
+	}
+	return node.AccessLevel, node.AccessRightsKnown
+}
+
+func (node *Node) deniesAccess(access byte, connectionGeneration uint64) bool {
+	level, known := node.accessLevelAtGeneration(connectionGeneration)
+	return known && level&access == 0
+}
+
 // LearnFromRead records what a Read result taught about a variable.
 //
 // OPC DA reports an item's canonical type and access rights in the AddItems
@@ -841,18 +886,18 @@ func accessLevelFor(rights *opcda.DAAccessRights) (byte, bool) {
 // neither. A Read goes through AddItems, so its result is the source telling us
 // — and recording it makes the node's attributes accurate for every client that
 // comes after, rather than leaving them permanently unknown.
-func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights) {
+func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64) {
 	if canonicalType == nil && rights == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	node, ok := s.nodes[nodeKey(id)]
-	if !ok || node.Class != NodeClassVariable {
+	if !ok || node.Class != NodeClassVariable || connectionGeneration < node.accessGeneration {
 		return
 	}
 	learnType := canonicalType != nil && (node.canonicalType == nil || *node.canonicalType != *canonicalType)
-	learnRights := rights != nil && !node.AccessRightsKnown
+	learnRights := rights != nil && (!node.AccessRightsKnown || connectionGeneration > node.accessGeneration)
 	if !learnType && !learnRights {
 		return
 	}
@@ -864,6 +909,7 @@ func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, 
 	}
 	if learnRights {
 		enriched.AccessLevel, enriched.AccessRightsKnown = accessLevelFor(rights)
+		enriched.accessGeneration = connectionGeneration
 	}
 	s.nodes[nodeKey(id)] = &enriched
 }

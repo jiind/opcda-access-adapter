@@ -22,6 +22,7 @@
 | asyncua automatic reactivation with a live DA source | [asyncua recovery result](#asyncua-automatic-reactivation-with-a-live-da-source) |
 | Two OPC UA MonitoredItems for the same DA ItemID | [Shared ItemID result](#opc-ua-subscription-result) |
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
+| OPC UA Browse refresh and item access rights | [Browse refresh result](#opc-ua-browse-refresh-and-item-access-rights) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -806,6 +807,29 @@ the final Read matched the original value. DeleteSubscriptions returned
 `Bad_SubscriptionIdInvalid` for the now absent original subscription and
 `Good` for the new one. Both jobs emitted `OPCUA_ASYNCUA_RECONNECT_PASS`
 with status and version information only.
+
+### OPC UA Browse refresh and item access rights
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64 exercised
+the UA frontend against the scripted DA source. The test harness shortened
+its Browse refresh interval to 50 ms. Each of three comparisons started with
+a Device Read that reported the item's read-only rights. Before the fix, a
+subsequent Browse without access metadata changed `AccessLevel` and
+`UserAccessLevel` from `1` to `3`. After the fix, both attributes stayed at
+`1` through the refresh.
+
+The Go regression tests model DA reconnection with changed rights. They
+verify that a fresh Write reaches the new connection, a later Read learns
+the new source rights, and delayed metadata from an earlier connection
+leaves the current rights intact. Explicit monitored item creation uses
+the new connection and receives its notification after the earlier rights
+had denied monitoring.
+
+Three additional asyncua comparisons configured an eight-node budget and
+populated eight distinct root branches. The second Browse previously returned
+`Bad_TooManyOperations`. With the fix it returned `Good` with the same NodeIDs
+in each run. The Go tests also verify that two concurrent branches share the
+remaining node budget and that a refused branch retains its previous contents.
 
 ### OPC UA subscription result
 

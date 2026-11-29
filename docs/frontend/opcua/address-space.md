@@ -541,11 +541,11 @@ to the client that caused it.
 
 ### Bounds and freshness
 
-`PopulationLimits` caps the total node count and the depth a client can drive
-the adapter into the source, so neither a very large hierarchy nor a persistent
-client can exhaust memory. **The node budget is checked before entries are
-added**, so a large branch cannot push the space past its bound and then be
-trimmed.
+`PopulationLimits` caps the total source node count and the depth of DA Browse.
+Each branch update checks its distinct new NodeIDs against the shared budget
+before changing the address space. A refresh can reuse known NodeIDs at the
+limit. If the new IDs do not fit, the previous branch contents stay available
+for a later retry.
 
 A branch is reused for a configured refresh interval and then browsed again,
 because a DA address space can change while the server runs. A **failed browse
@@ -565,4 +565,9 @@ all.
 `Listener.InvalidateAddressSpace` sends the next browse of every branch back to
 the source. The application calls it after a reconnect, because a new connection
 generation may expose a different address space.
+
+DA item rights learned from registration apply within that connection generation.
+A Browse refresh retains those rights when it supplies no replacement. After a
+reconnect, Read, Write, and explicit monitor creation consult the current DA
+connection for rights it has yet to report.
 

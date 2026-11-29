@@ -866,8 +866,10 @@ func accessLevelFor(rights *opcda.DAAccessRights) (byte, bool) {
 // accessLevelAtGeneration uses DA item rights only for the connection that
 // reported them. Standard nodes and property nodes have their own access level.
 func (node *Node) accessLevelAtGeneration(connectionGeneration uint64) (byte, bool) {
-	if _, isDAItem := ItemIDForNode(node.ID); isDAItem && node.accessGeneration != connectionGeneration {
-		return accessLevelFor(nil)
+	if node.accessGeneration != connectionGeneration {
+		if _, isDAItem := ItemIDForNode(node.ID); isDAItem {
+			return accessLevelFor(nil)
+		}
 	}
 	return node.AccessLevel, node.AccessRightsKnown
 }

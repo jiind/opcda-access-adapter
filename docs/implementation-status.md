@@ -102,6 +102,11 @@ connection generation. After reconnect, Read, Write, and explicit monitor
 creation use rights from the new connection as the source reports them.
 [Access rights result](validation/compatibility.md#opc-ua-access-rights-across-browse-and-reconnect)
 
+OPC UA Browse refreshes known nodes at the configured address-space limit.
+Concurrent branch updates share one node budget. A response that exceeds it
+leaves the previously populated branch intact.
+[Browse limits](frontend/opcua/address-space.md#bounds-and-freshness)
+
 The asyncua interoperability suite checks that a negative Read `maxAge`
 returns `Bad_MaxAgeInvalid`. At zero and the signed 32-bit maximum, it checks
 that Read returns a Good Float with a source timestamp from the scripted source.

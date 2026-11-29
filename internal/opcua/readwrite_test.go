@@ -983,11 +983,11 @@ func TestAccessRightsSurviveBrowseAndRefreshAfterReconnect(t *testing.T) {
 				runtime.connectionGeneration, result.Results, want.Hex(), runtime.writeCalls, calls, err)
 		}
 	}
-	if err := space.populateBranch(nil, entries, runtime.connectionGeneration); err != nil {
+	if err := space.populateBranch(nil, entries, 1_000, runtime.connectionGeneration); err != nil {
 		t.Fatal(err)
 	}
 	read(StatusGood)
-	if err := space.populateBranch(nil, entries, runtime.connectionGeneration); err != nil {
+	if err := space.populateBranch(nil, entries, 1_000, runtime.connectionGeneration); err != nil {
 		t.Fatal(err)
 	}
 	assertAccess(AccessLevelCurrentRead)

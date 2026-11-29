@@ -541,11 +541,11 @@ to the client that caused it.
 
 ### Bounds and freshness
 
-`PopulationLimits` caps the total node count and the depth a client can drive
-the adapter into the source, so neither a very large hierarchy nor a persistent
-client can exhaust memory. **The node budget is checked before entries are
-added**, so a large branch cannot push the space past its bound and then be
-trimmed.
+`PopulationLimits` caps the total source node count and the depth of DA Browse.
+Each branch update checks its distinct new NodeIDs against the shared budget
+before changing the address space. A refresh can reuse known NodeIDs at the
+limit. If the new IDs do not fit, the previous branch contents stay available
+for a later retry.
 
 A branch is reused for a configured refresh interval and then browsed again,
 because a DA address space can change while the server runs. A **failed browse

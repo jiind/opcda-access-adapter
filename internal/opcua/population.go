@@ -160,14 +160,8 @@ func (p *Populator) browse(ctx context.Context, path []string, key string, now t
 	if err != nil {
 		return err
 	}
-	// The node budget is checked before the entries are added, so a large
-	// branch cannot push the space past its bound and then be trimmed.
-	if p.space.SourceNodeCount()+len(result.Entries) > p.limits.MaxNodes {
-		return uacpError(StatusBadTooManyOperations,
-			"the address space would exceed its %d node limit", p.limits.MaxNodes)
-	}
-	if err := p.space.populateBranch(path, result.Entries, connectionGeneration); err != nil {
-		return uacpError(StatusBadInternalError, "%s", err.Error())
+	if err := p.space.populateBranch(path, result.Entries, p.limits.MaxNodes, connectionGeneration); err != nil {
+		return err
 	}
 
 	p.mu.Lock()

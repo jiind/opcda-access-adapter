@@ -207,9 +207,8 @@ func TestPopulationIsBounded(t *testing.T) {
 	}
 	// The budget is checked before the entries are added, so nothing partial
 	// was left behind.
-	if space.SourceNodeCount() > limits.MaxNodes {
-		t.Fatalf("the space holds %d source nodes past its %d limit",
-			space.SourceNodeCount(), limits.MaxNodes)
+	if got := space.SourceNodeCount(); got != 0 {
+		t.Fatalf("refused population left %d source nodes", got)
 	}
 
 	// Depth is bounded too, so a client cannot drive the adapter arbitrarily
@@ -219,6 +218,92 @@ func TestPopulationIsBounded(t *testing.T) {
 	deep, _ := newTestPopulator(t, newBrowsingRuntime(), deepLimits)
 	if err := deep.EnsureBranch(context.Background(), []string{"a", "b", "c"}, channelEpoch); err == nil {
 		t.Fatal("a browse past the depth limit was accepted")
+	}
+}
+
+func TestBranchRefreshAtTheNodeLimitReusesExistingNodes(t *testing.T) {
+	runtime := newBrowsingRuntime()
+	limits := DefaultPopulationLimits()
+	limits.MaxNodes = 1
+	limits.RefreshInterval = time.Second
+	populator, space := newTestPopulator(t, runtime, limits)
+	ctx := context.Background()
+	entry := opcda.BrowseEntry{Kind: opcda.BrowseEntryItem, Name: "Initial", ItemID: itemID("Fixture/Stable")}
+	runtime.setEntries(nil, []opcda.BrowseEntry{entry})
+	if err := populator.EnsureBranch(ctx, nil, channelEpoch); err != nil {
+		t.Fatal(err)
+	}
+
+	entry.Name = "Refreshed"
+	runtime.setEntries(nil, []opcda.BrowseEntry{entry})
+	if err := populator.EnsureBranch(ctx, nil, channelEpoch.Add(2*time.Second)); err != nil {
+		t.Fatalf("refresh of the same ItemID at the configured limit: %v", err)
+	}
+
+	entry.Name = "Rejected"
+	runtime.setEntries(nil, []opcda.BrowseEntry{
+		entry,
+		{Kind: opcda.BrowseEntryItem, Name: "New", ItemID: itemID("Fixture/New")},
+	})
+	err := populator.EnsureBranch(ctx, nil, channelEpoch.Add(4*time.Second))
+	if err == nil || codecStatus(t, err) != StatusBadTooManyOperations {
+		t.Fatalf("refresh with a new ItemID at the limit returned %v", err)
+	}
+	itemID := ItemNodeID(*entry.ItemID)
+	node, ok := space.Node(itemID)
+	if !ok || node.BrowseName.Name != "Refreshed" || space.SourceNodeCount() != 1 {
+		t.Fatal("the refused refresh changed the last successful branch")
+	}
+	folder, ok := space.Node(space.SourceFolderID())
+	if !ok {
+		t.Fatal("the source folder is missing")
+	}
+	for _, reference := range folder.References {
+		if reference.IsForward && reference.TargetID.NodeID.Equal(itemID) && reference.BrowseName.Name == "Refreshed" {
+			return
+		}
+	}
+	t.Fatal("the refused refresh removed the existing item reference")
+}
+
+func TestConcurrentBranchesRespectOneSharedNodeLimit(t *testing.T) {
+	runtime := newBrowsingRuntime()
+	limits := DefaultPopulationLimits()
+	limits.MaxNodes = 3
+	populator, space := newTestPopulator(t, runtime, limits)
+	ctx := context.Background()
+	runtime.setEntries(nil, []opcda.BrowseEntry{
+		{Kind: opcda.BrowseEntryBranch, Name: "First"},
+		{Kind: opcda.BrowseEntryBranch, Name: "Second"},
+	})
+	if err := populator.EnsureBranch(ctx, nil, channelEpoch); err != nil {
+		t.Fatal(err)
+	}
+	for _, branch := range []string{"First", "Second"} {
+		runtime.setEntries([]string{branch}, []opcda.BrowseEntry{
+			{Kind: opcda.BrowseEntryItem, Name: "Item", ItemID: itemID(branch + "/Item")},
+		})
+	}
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, branch := range []string{"First", "Second"} {
+		go func() {
+			<-start
+			results <- populator.EnsureBranch(ctx, []string{branch}, channelEpoch)
+		}()
+	}
+	close(start)
+	accepted := 0
+	for range 2 {
+		if err := <-results; err == nil {
+			accepted++
+		} else if codecStatus(t, err) != StatusBadTooManyOperations {
+			t.Fatalf("concurrent branch returned %v", err)
+		}
+	}
+	if count := space.SourceNodeCount(); accepted != 1 || count != limits.MaxNodes {
+		t.Fatalf("populated %d branches with %d source nodes", accepted, count)
 	}
 }
 

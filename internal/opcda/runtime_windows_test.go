@@ -5,7 +5,9 @@ package opcda
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -335,5 +337,100 @@ func TestSourceFailureDiagnosticPreservesOperationAndHRESULT(t *testing.T) {
 	})
 	if runtime.Status(context.Background()).LastSourceErrorSet {
 		t.Fatal("source diagnostic survived successful-connection reset")
+	}
+}
+
+func TestConnectionLossInvalidatesAllSubscriptionsBeforeCOMCleanup(t *testing.T) {
+	for _, testCase := range []struct {
+		name             string
+		degradeInCleanup bool
+	}{
+		{name: "normal cleanup"},
+		{name: "watchdog during cleanup", degradeInCleanup: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			ctx := context.Background()
+			daRuntime := &windowsRuntime{
+				config: Config{}.withDefaults(),
+				status: RuntimeStatus{
+					State:        RuntimeStateConnected,
+					Capabilities: Capabilities{Read: true, Subscribe: true},
+				},
+			}
+			session := &daThreadSession{}
+			session.beginConnectionGeneration(2)
+			groups := make([]*daSubscription, 0, 2)
+			for handle := uint32(1); handle <= 2; handle++ {
+				group := &daSubscription{
+					id:                subscriptionIDFor(session.generation, uint64(handle)),
+					pending:           newPendingUpdates(1),
+					serverGroupHandle: handle,
+					hasServerGroup:    true,
+				}
+				group.pending.merge([]uint32{handle}, []SubscriptionValue{{ItemID: "Fixture.Item"}})
+				daRuntime.handoffSubscription(ctx, session, group, make(chan *daSubscription, 1))
+				groups = append(groups, group)
+			}
+			if daRuntime.Status(ctx).SubscriptionCount != len(groups) {
+				t.Fatal("fixture groups were not active")
+			}
+
+			removed := 0
+			server := &iopcServer{VTable: &iopcServerVTable{
+				iUnknownVTable: iUnknownVTable{Release: syscall.NewCallback(func(_ uintptr) uintptr { return 0 })},
+				RemoveGroup: syscall.NewCallback(func(_, _, _ uintptr) uintptr {
+					removed++
+					if removed == 1 {
+						status := daRuntime.Status(ctx)
+						if status.State != RuntimeStateDisconnected || status.SubscriptionCount != 0 || status.Capabilities.Read {
+							t.Errorf("status at first COM release = %+v, want disconnected", status)
+						}
+						for _, group := range groups {
+							select {
+							case <-group.Done():
+								if !hasCode(group.Err(), CodeSubscriptionInvalidated) || len(group.Drain()) != 0 {
+									t.Errorf("invalidated group %s retained values or reported the wrong error", group.id)
+								}
+							default:
+								t.Errorf("group %s was live when COM cleanup began", group.id)
+							}
+						}
+						if testCase.degradeInCleanup {
+							daRuntime.markDegraded("fixture cleanup exceeded the watchdog")
+						}
+					} else if count := daRuntime.Status(ctx).SubscriptionCount; count != 0 {
+						t.Errorf("status republished %d live groups during cleanup", count)
+					}
+					return sOK
+				}),
+			}}
+			var pin runtime.Pinner
+			pin.Pin(server)
+			pin.Pin(server.VTable)
+			defer pin.Unpin()
+			session.server = server
+			daRuntime.handleOperationFailure(session, &SourceError{Operation: "IOPCSyncIO::Read", HRESULT: rpcEDisconnected})
+
+			if removed != len(groups) || len(session.subscriptions) != 0 || session.server != nil {
+				t.Fatalf("released %d groups with %d remaining", removed, len(session.subscriptions))
+			}
+			for _, group := range groups {
+				select {
+				case <-group.release.finished:
+				default:
+					t.Errorf("group %s never completed COM release", group.id)
+				}
+			}
+			status := daRuntime.Status(ctx)
+			if testCase.degradeInCleanup {
+				if status.State != RuntimeStateDegraded || !session.reconnectAt.IsZero() {
+					t.Errorf("degraded cleanup left state %s and scheduled reconnect %t", status.State, !session.reconnectAt.IsZero())
+				}
+			} else if status.State != RuntimeStateDisconnected || session.reconnectAt.IsZero() {
+				t.Errorf("ordinary cleanup left state %s and scheduled reconnect %t", status.State, !session.reconnectAt.IsZero())
+			}
+		})
 	}
 }

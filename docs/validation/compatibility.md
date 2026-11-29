@@ -26,6 +26,7 @@
 | OPC UA nested Browse and property refresh | [Browse and property result](#opc-ua-browse-and-property-refresh) |
 | OPC UA discovery shared by multiple sessions | [Shared discovery result](#opc-ua-shared-browse-and-property-discovery) |
 | OPC UA branches removed and reintroduced during Browse | [Branch removal result](#opc-ua-removed-and-reintroduced-browse-branches) |
+| OPC UA retry after failure reading property values | [Property lookup result](#opc-ua-retry-after-property-value-lookup-failure) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -43,8 +44,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #287 head `a85914c38c28a746ae3ab0ec3a1cb539524b5ece`, checked out as PR merge `5859773`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, the OPC UA analog deadband scenario, recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46209035132/job/141178328913), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46209035132/job/141178329397) |
-| PR #287 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46209035154) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #288 head `9eac986e6bc084efbd5da489c2a551b583c8f7bf`, checked out as PR merge `53d5d8a`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46209823030/job/141180793341), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46209823030/job/141180793118) |
+| PR #288 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the three independent OPC UA clients against a scripted DA source. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46209823041) |
 
 ### Graybox on the Windows laptop
 
@@ -889,6 +890,21 @@ after reconnect. A replacement that exceeds the node budget leaves the
 old branch intact. A delayed DA Browse cannot populate a new presence of
 the same folder. All three regressions passed 100 repetitions under the
 race detector.
+
+### OPC UA retry after property value lookup failure
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+browsed an item on a scripted source whose first Scan Rate lookup failed
+with a DA runtime deadline. Across three comparisons, revision `9eac986`
+returned `Good` for Browse and cached the failed discovery. The corrected
+adapter returned `Bad_Timeout`. An immediate retry returned `Good` and
+the client's Read of `MinimumSamplingInterval` matched the supplied
+Scan Rate. The probe recorded only statuses and metadata.
+
+The Go regression matched the Browse statuses for disconnection, deadline
+and queue saturation. Each case made a fresh lookup on retry and retained
+the successful Scan Rate result alongside a per-property failure for EU
+Type. The regression passed 100 repetitions under the race detector.
 
 ### OPC UA subscription result
 

@@ -71,6 +71,8 @@ timeout for an idle connection. A loopback regression verifies both deadlines.
 The session registry tracks a held request and captures its termination signal
 in one operation. Closing a session answers a held Publish with
 `Bad_SessionClosed` and the original request handle.
+Pipelined Publish requests consume ready notifications in their arrival order
+within each session.
 [Publish behavior](frontend/opcua/subscriptions.md#publish)
 
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower

@@ -187,6 +187,8 @@ type Listener struct {
 	populator *Populator
 	subs      *SubscriptionService
 
+	publishQueue sessionPublishQueue
+
 	listening atomic.Bool
 	slots     chan struct{}
 
@@ -1494,6 +1496,7 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		return l.writeServiceFault(conn, state, parts, request.Header.RequestHandle,
 			uacpError(StatusBadSessionIDInvalid, "the session is not known"))
 	}
+	turn, complete := l.publishQueue.enqueue(session.Key())
 	l.active.Add(1)
 	go func() {
 		defer l.active.Done()
@@ -1503,6 +1506,7 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 			}
 		}()
 		defer releaseRequest()
+		defer complete()
 		var terminalCause error
 		defer func() {
 			if terminalCause != nil {
@@ -1531,7 +1535,7 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 			}
 		}()
 
-		response, publishErr := l.subs.Publish(ctx, session.Key(), request, now)
+		response, publishErr := l.subs.publishInOrder(ctx, session.Key(), request, now, turn)
 		select {
 		case <-state.done:
 			return

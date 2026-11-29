@@ -1643,9 +1643,20 @@ func (s *SubscriptionService) SetPublishingMode(sessionToken string, request Set
 // a client sends other requests on the same channel while a Publish is
 // outstanding.
 func (s *SubscriptionService) Publish(ctx context.Context, sessionToken string, request PublishRequest, now time.Time) (PublishResponse, error) {
+	return s.publishInOrder(ctx, sessionToken, request, now, nil)
+}
+
+func (s *SubscriptionService) publishInOrder(ctx context.Context, sessionToken string, request PublishRequest, now time.Time, turn <-chan struct{}) (PublishResponse, error) {
 	acknowledgements, err := s.acknowledge(sessionToken, request, now)
 	if err != nil {
 		return PublishResponse{}, err
+	}
+	if turn != nil {
+		select {
+		case <-ctx.Done():
+			return PublishResponse{}, ctx.Err()
+		case <-turn:
+		}
 	}
 
 	// The publishing interval is how often the subscription looks for

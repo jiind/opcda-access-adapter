@@ -302,6 +302,10 @@ milliseconds from receipt. It returns a `Bad_Timeout` ServiceFault using the
 request's handle. Pending notifications stay available for another Publish on
 the session. [OPC UA Part 4, 7.32](https://reference.opcfoundation.org/specs/OPC-10000-4/7.32)
 
+Within a session, a ready response uses the oldest waiting Publish request.
+A canceled or expired request leaves the remaining requests in order.
+[OPC UA Part 4, 5.14.1.4](https://reference.opcfoundation.org/specs/OPC-10000-4/5.14.1)
+
 Table 89's guidance that a server should limit active Publish requests, while
 accepting more than the number of subscriptions created, is implemented as a
 per-connection bound answered with `Bad_TooManyPublishRequests`.

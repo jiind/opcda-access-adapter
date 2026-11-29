@@ -1402,6 +1402,9 @@ the first group release and still had a live subscription. The watchdog
 case reported `disconnected` after cleanup and scheduled reconnect.
 [Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46241483054)
 
+The corrected revision passed the regression and the full OPC Foundation DA
+2.05a suite on both architectures. [Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46241705255) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46241705321)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

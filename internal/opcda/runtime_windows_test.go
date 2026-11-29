@@ -434,3 +434,82 @@ func TestConnectionLossInvalidatesAllSubscriptionsBeforeCOMCleanup(t *testing.T)
 		})
 	}
 }
+
+func TestTerminatingRuntimeInvalidatesSubscriptionsBeforeDAThreadCleanup(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		state RuntimeState
+	}{
+		{"watchdog degradation", RuntimeStateDegraded},
+		{"shutdown while the DA thread still owns the groups", RuntimeStateStopping},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			wake, err := createWakeEvent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer wake.close()
+			ctx := context.Background()
+			daRuntime := &windowsRuntime{
+				wake: wake, stop: make(chan struct{}), stopped: make(chan struct{}),
+				status: RuntimeStatus{State: RuntimeStateConnected},
+			}
+			session := &daThreadSession{}
+			session.beginConnectionGeneration(2)
+			groups := make([]*daSubscription, 0, 2)
+			for index := 0; index < 2; index++ {
+				group := &daSubscription{
+					id:      subscriptionIDFor(session.generation, uint64(index+1)),
+					pending: newPendingUpdates(1),
+				}
+				group.pending.merge([]uint32{1}, []SubscriptionValue{{ItemID: "Fixture.Item"}})
+				daRuntime.handoffSubscription(ctx, session, group, make(chan *daSubscription, 1))
+				groups = append(groups, group)
+			}
+			if daRuntime.Status(ctx).SubscriptionCount != len(groups) {
+				t.Fatal("fixture groups were not active")
+			}
+
+			if testCase.state == RuntimeStateDegraded {
+				daRuntime.markDegraded("fixture watchdog expired")
+			} else {
+				wait, cancel := context.WithCancel(ctx)
+				cancel()
+				if err := daRuntime.Shutdown(wait); !errors.Is(err, context.Canceled) {
+					t.Fatalf("shutdown wait error = %v, want cancellation", err)
+				}
+			}
+			status := daRuntime.Status(ctx)
+			if status.State != testCase.state || status.SubscriptionCount != 0 {
+				t.Errorf("terminal runtime status = %+v", status)
+			}
+			for _, group := range groups {
+				select {
+				case <-group.Done():
+					if !hasCode(group.Err(), CodeSubscriptionInvalidated) || len(group.Drain()) != 0 {
+						t.Errorf("group %s retained samples or reported the wrong invalidation", group.id)
+					}
+				default:
+					t.Errorf("group %s remained live in state %s", group.id, testCase.state)
+				}
+				select {
+				case <-group.release.finished:
+					t.Errorf("group %s signalled release before the DA owner performed it", group.id)
+				default:
+				}
+			}
+
+			daRuntime.disconnect(session)
+			if len(session.subscriptions) != 0 {
+				t.Fatal("the DA thread did not remove the groups")
+			}
+			for _, group := range groups {
+				select {
+				case <-group.release.finished:
+				default:
+					t.Errorf("group %s never finished release", group.id)
+				}
+			}
+		})
+	}
+}

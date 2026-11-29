@@ -1685,6 +1685,7 @@ func (c *client) validateAddressSpaceStructure(token opcua.ChannelSecurityToken,
 	handle := uint32(700)
 	branches, leaves, named := 0, 0, 0
 	pending := []opcua.NodeID{folder}
+	type referenceKey struct{ referenceType, target string }
 
 	for depth := 0; depth < 4 && len(pending) > 0; depth++ {
 		next := make([]opcua.NodeID, 0, len(pending))
@@ -1694,10 +1695,16 @@ func (c *client) validateAddressSpaceStructure(token opcua.ChannelSecurityToken,
 			if err != nil {
 				return err
 			}
+			seen := make(map[referenceKey]bool, len(references))
 			for _, reference := range references {
 				if !reference.IsForward || reference.NodeID.NodeID.Namespace == 0 {
 					continue
 				}
+				key := referenceKey{referenceType: reference.ReferenceTypeID.String(), target: reference.NodeID.NodeID.String()}
+				if seen[key] {
+					return fmt.Errorf("a DA node repeated a reference to the same target")
+				}
+				seen[key] = true
 				name := reference.BrowseName.Name
 				if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 512 ||
 					strings.ContainsFunc(name, unicode.IsControl) {
@@ -1761,6 +1768,6 @@ func (c *client) validateAddressSpaceStructure(token opcua.ChannelSecurityToken,
 	if leaves == 0 {
 		return fmt.Errorf("the address space exposed no DA items to check")
 	}
-	fmt.Printf("opcua address space annexA branches=%d named=%d leaves=%d qualifiedNames=true valuesLogged=false\n", branches, named, leaves)
+	fmt.Printf("opcua address space annexA branches=%d named=%d leaves=%d qualifiedNames=true uniqueReferences=true valuesLogged=false\n", branches, named, leaves)
 	return nil
 }

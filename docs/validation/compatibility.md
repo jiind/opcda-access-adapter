@@ -39,6 +39,7 @@
 | OPC UA configured source folder BrowseName | [Configured name result](#opc-ua-configured-source-folder-browsename) |
 | OPC UA BrowseNames reported by DA discovery | [DA BrowseName result](#opc-ua-browsenames-from-da-discovery) |
 | OPC UA Browse validation before DA discovery | [Browse validation result](#opc-ua-browse-validation-before-discovery) |
+| OPC UA distinct references across Browse pages | [Browse reference result](#opc-ua-unique-da-browse-references) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -56,8 +57,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #300 head `1244726f3d3fb181e8198472723a8ea8c7e650b1`, checked out as PR merge `812a42a`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, DA BrowseName checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46227504862/job/141235747267), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46227504862/job/141235747363) |
-| PR #300 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46227504856) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #301 head `8805464add2c3f2f8265b0b88aa308b253fbcc5a`, checked out as PR merge `14a86a2`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, DA BrowseName checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46228050589/job/141237428983), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46228050589/job/141237428741) |
+| PR #301 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the per-description Browse regression on Windows and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46228050491) |
 
 ### Graybox on the Windows laptop
 
@@ -1094,6 +1095,7 @@ also checked the exact path and ItemID received by the DA runtime.
 Both Windows jobs for PR #300 verified the BrowseName bounds of the three
 named branches and eight leaves of the pinned OPC Foundation DA server.
 The jobs recorded `qualifiedNames=true` in their address-space results.
+[Windows fixture run](https://github.com/jiind/opcda-access-adapter/actions/runs/46227504862)
 
 ### OPC UA Browse validation before discovery
 
@@ -1107,6 +1109,22 @@ request still consulted DA and kept its result in order. The regression
 also checked rejected item property discovery and passed 100 race-detector
 repetitions.
 [OPC UA Part 4 §5.9.2](https://reference.opcfoundation.org/specs/OPC-10000-4/5.9.2)
+
+### OPC UA unique DA Browse references
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+browsed a scripted DA inventory that repeated one branch and one ItemID.
+With a page size of two, the earlier adapter returned five references
+across three pages. The corrected adapter returned the three distinct
+targets on two pages in source order. In all three comparisons the target
+NodeIDs matched the earlier results, the reference names matched Read,
+the shared item had one inverse reference to each of its two parents,
+and its Float Read succeeded.
+
+The Go regression passed 100 race-detector repetitions. It also checked
+the DA type and access rights carried by a repeated item and the node
+budget at exactly three distinct targets.
+[OPC UA Part 3 §4.4.4](https://reference.opcfoundation.org/specs/OPC-10000-3/4.4.4)
 
 ### OPC UA subscription result
 

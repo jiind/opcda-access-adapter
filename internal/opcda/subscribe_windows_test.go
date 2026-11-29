@@ -237,6 +237,8 @@ func TestOnDataChangePreservesFailedItemHRESULT(t *testing.T) {
 	fixture := newDataChangeFixture(t)
 	const eFail = int32(-2147467259) // E_FAIL
 	fixture.errors[0] = eFail
+	fixture.variants[0] = variant{} // VT_EMPTY is the failed item's placeholder.
+	fixture.variants[1] = variant{} // A successful item can also return VT_EMPTY.
 	if result := fixture.call(t, 2, 2); result != sOK {
 		t.Fatalf("OnDataChange = 0x%X, want S_OK", result)
 	}
@@ -248,11 +250,15 @@ func TestOnDataChangePreservesFailedItemHRESULT(t *testing.T) {
 	if values[0].HRESULT != HRESULT(eFail) || !values[0].HRESULTPresent {
 		t.Fatalf("HRESULT = %s, want %s", values[0].HRESULT.Hex(), HRESULT(eFail).Hex())
 	}
-	if values[0].Value != nil {
-		t.Fatal("a failed item carried a value")
+	if values[0].Value != nil || values[0].VarType != nil {
+		t.Fatal("a failed item carried an undefined value or its VARTYPE")
 	}
-	if values[1].Value == nil {
-		t.Fatal("a succeeding item in the same batch lost its value")
+	if values[0].CanonicalType == nil || *values[0].CanonicalType != VTI4 ||
+		values[0].AccessRights == nil || values[0].AccessRights.Raw != 1 {
+		t.Fatal("a failed item lost its registration metadata")
+	}
+	if values[1].Value == nil || values[1].VarType == nil || *values[1].VarType != VTEmpty {
+		t.Fatal("a successful VT_EMPTY item lost its defined value")
 	}
 }
 

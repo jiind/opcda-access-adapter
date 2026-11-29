@@ -234,6 +234,9 @@ func run(ctx context.Context, address, endpointURL, helloURL, policyURI string, 
 		}
 	}
 	if arrayFixture {
+		if err := c.validateFixtureDeniedRead(token, session); err != nil {
+			return err
+		}
 		if err := c.validateFixtureArrays(token, session, items, writeEnabled); err != nil {
 			return err
 		}
@@ -1616,6 +1619,19 @@ func (c *client) validateItemProperties(token opcua.ChannelSecurityToken, sessio
 		summary = strings.Join(names, "+")
 	}
 	return fmt.Sprintf("%s unnamed=%d described=%d", summary, unnamed, described), nil
+}
+
+func (c *client) validateFixtureDeniedRead(token opcua.ChannelSecurityToken, session opcua.NodeID) error {
+	item := opcua.ItemNodeID("ValidationAccess/WriteOnly")
+	value, err := c.readDataValue(token, session, item, opcua.AttributeValue, opcua.TimestampsSource, 6500)
+	if err != nil {
+		return err
+	}
+	if value.Status != opcua.StatusBadNotReadable || !value.Value.IsNull() || !value.SourceTimestamp.IsZero() {
+		return fmt.Errorf("source Read denial did not return Bad_NotReadable with an absent value and source timestamp")
+	}
+	fmt.Println("OPCUA_DA_READ_FAILURE_PASS status=Bad_NotReadable valueAbsent=true sourceTimestampAbsent=true valuesLogged=false")
+	return nil
 }
 
 // readAttributeValue reads one attribute of one node and returns its status and

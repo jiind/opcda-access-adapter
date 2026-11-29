@@ -146,11 +146,15 @@ func validateScenario(ctx context.Context, client opcdav1.OPCDAAccessClient, exp
 		}
 	}
 
-	partial, err := client.Read(ctx, &opcdav1.DAReadRequest{Items: []*opcdav1.DAReadItem{{ItemId: "Test/Int32"}, {ItemId: "__opcda_adapter_invalid_item__"}}})
+	partial, err := client.Read(ctx, &opcdav1.DAReadRequest{Items: []*opcdav1.DAReadItem{
+		{ItemId: "Test/Int32"},
+		{ItemId: "__opcda_adapter_invalid_item__"},
+		{ItemId: "ValidationAccess/WriteOnly"},
+	}})
 	if err != nil {
 		return "", fmt.Errorf("partial Read: %w", err)
 	}
-	if len(partial.Results) != 2 {
+	if len(partial.Results) != 3 {
 		return "", fmt.Errorf("partial Read result count changed")
 	}
 	known, unknown := partial.Results[0], partial.Results[1]
@@ -164,6 +168,16 @@ func validateScenario(ctx context.Context, client opcdav1.OPCDAAccessClient, exp
 	if unknown.Ok || unknown.ItemId != "__opcda_adapter_invalid_item__" || unknown.Hresult == nil || unknown.Hresult.Raw != 0xC0040007 || unknown.Hresult.Value >= 0 {
 		return "", fmt.Errorf("invalid ItemID did not preserve ordered OPC_E_UNKNOWNITEMID")
 	}
+	deniedRead := partial.Results[2]
+	if deniedRead.Ok || deniedRead.ItemId != "ValidationAccess/WriteOnly" || deniedRead.Hresult.GetRaw() != 0xC0040006 ||
+		deniedRead.CanonicalDataType.GetRaw() != uint32(opcda.VTI4) || deniedRead.AccessRights.GetRaw() != 2 {
+		return "", fmt.Errorf("Read denial lost the registered item metadata or HRESULT")
+	}
+	if deniedRead.DataType != nil || deniedRead.Value != nil || deniedRead.ArrayValue != nil ||
+		deniedRead.QualityPresent || deniedRead.TimestampPresent {
+		return "", fmt.Errorf("failed Read exposed undefined sample metadata")
+	}
+	fmt.Println("GRPC_DA_READ_FAILURE_PASS hresult=0xC0040006 actualTypeAbsent=true canonicalTypePresent=true valuesLogged=false")
 	if err := validateFixtureArrays(ctx, client, writeEnabled); err != nil {
 		return "", err
 	}

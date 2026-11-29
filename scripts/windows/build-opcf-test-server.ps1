@@ -217,7 +217,20 @@ $analogFixture = @'
     </Children>
   </BrowseElement>
 '@
-$configText = $configText.Replace($serverClosingTag, "$arrayFixture`r`n$analogFixture`r`n$serverClosingTag")
+# This item can be registered and returns OPC_E_BADRIGHTS from device Read.
+$accessFixture = @'
+  <BrowseElement ElementName="ValidationAccess">
+    <Children>
+      <BrowseElement ElementName="WriteOnly">
+        <Item>
+          <Value xsi:type="xsd:int">1</Value>
+          <Property PropertyID="5" xsi:type="xsd:int">2</Property>
+        </Item>
+      </BrowseElement>
+    </Children>
+  </BrowseElement>
+'@
+$configText = $configText.Replace($serverClosingTag, "$arrayFixture`r`n$analogFixture`r`n$accessFixture`r`n$serverClosingTag")
 [IO.File]::WriteAllText($stagedConfig, $configText, [Text.UTF8Encoding]::new($false))
 
 Invoke-DefenderGate -Path $stage

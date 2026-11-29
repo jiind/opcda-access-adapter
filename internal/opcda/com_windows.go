@@ -91,6 +91,22 @@ type iUnknownVTable struct {
 	Release        uintptr
 }
 
+// callCOM keeps Go pointer arguments on the heap for the duration of the
+// call, including reentrant Go callbacks. Convert pointers to uintptr in
+// the argument list so the compiler can track them.
+//
+//go:uintptrescapes
+func callCOM(method uintptr, args ...uintptr) uintptr {
+	result, _, _ := syscall.SyscallN(method, args...)
+	return result
+}
+
+// comPointer converts a native address received through the COM ABI.
+// Its owner must keep the referenced memory live for the caller.
+func comPointer(address uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&address))
+}
+
 func releaseCOM(object unsafe.Pointer, release uintptr) uint32 {
 	if object == nil || release == 0 {
 		return 0

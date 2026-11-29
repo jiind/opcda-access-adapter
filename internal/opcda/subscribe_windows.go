@@ -148,13 +148,6 @@ func lookupCallback(id uint64) *daSubscription {
 	return entry.(*callbackRegistration).target.Load()
 }
 
-// comPointer converts an address passed through the COM ABI into a pointer.
-// The caller guarantees that the referenced COM memory or pinned Go object
-// remains live for the duration of its use.
-func comPointer(address uintptr) unsafe.Pointer {
-	return *(*unsafe.Pointer)(unsafe.Pointer(&address))
-}
-
 func callbackObject(this uintptr) *dataCallbackObject {
 	if this == 0 {
 		return nil
@@ -403,14 +396,13 @@ func addSubscriptionGroup(server *iopcServer, name string, updateRate time.Durat
 		serverHandle uint32
 		revisedRate  uint32
 		items        *iopcItemMgt
-		deadbandArg  uintptr
+		deadbandArg  *float32
 	)
-	percentDeadband := deadband
 	if deadband > 0 {
-		deadbandArg = uintptr(unsafe.Pointer(&percentDeadband))
+		deadbandArg = &deadband
 	}
 	requestedRate := updateRate / time.Millisecond
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		server.VTable.AddGroup,
 		uintptr(unsafe.Pointer(server)),
 		uintptr(unsafe.Pointer(groupName)),
@@ -418,7 +410,7 @@ func addSubscriptionGroup(server *iopcServer, name string, updateRate time.Durat
 		uintptr(uint32(requestedRate)),
 		uintptr(groupClientHandle),
 		0,
-		deadbandArg,
+		uintptr(unsafe.Pointer(deadbandArg)),
 		0,
 		uintptr(unsafe.Pointer(&serverHandle)),
 		uintptr(unsafe.Pointer(&revisedRate)),
@@ -427,7 +419,6 @@ func addSubscriptionGroup(server *iopcServer, name string, updateRate time.Durat
 	)
 	runtime.KeepAlive(server)
 	runtime.KeepAlive(groupName)
-	runtime.KeepAlive(&percentDeadband)
 	if hr := hresultFromCall(result); hr.Failed() {
 		return 0, 0, nil, &SourceError{Operation: "IOPCServer::AddGroup(subscription)", HRESULT: hr}
 	}
@@ -458,21 +449,11 @@ func addActiveItems(items *iopcItemMgt, itemIDs []DAItemID, generation uint64) (
 		}
 	}
 
-	var resultPointer, errorPointer unsafe.Pointer
-	result, _, _ := syscall.SyscallN(
-		items.VTable.AddItems,
-		uintptr(unsafe.Pointer(items)),
-		uintptr(len(definitions)),
-		uintptr(unsafe.Pointer(&definitions[0])),
-		uintptr(unsafe.Pointer(&resultPointer)),
-		uintptr(unsafe.Pointer(&errorPointer)),
-	)
-	runtime.KeepAlive(items)
-	runtime.KeepAlive(definitions)
+	hr, resultPointer, errorPointer := items.addItems(definitions)
 	runtime.KeepAlive(wideItemIDs)
 	defer coTaskMemFree(resultPointer)
 	defer coTaskMemFree(errorPointer)
-	if hr := hresultFromCall(result); hr.Failed() {
+	if hr.Failed() {
 		return nil, nil, &SourceError{Operation: "IOPCItemMgt::AddItems(subscription)", HRESULT: hr}
 	}
 	if resultPointer == nil || errorPointer == nil {
@@ -514,7 +495,7 @@ func addActiveItems(items *iopcItemMgt, itemIDs []DAItemID, generation uint64) (
 // than an error: that is a capability answer, not a failure.
 func findDataCallbackConnectionPoint(items *iopcItemMgt) (*iconnectionPoint, bool, error) {
 	var container *iconnectionPointContainer
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		items.VTable.QueryInterface,
 		uintptr(unsafe.Pointer(items)),
 		uintptr(unsafe.Pointer(&iidIConnectionPointContainer)),
@@ -534,7 +515,7 @@ func findDataCallbackConnectionPoint(items *iopcItemMgt) (*iconnectionPoint, boo
 	defer container.release()
 
 	var point *iconnectionPoint
-	result, _, _ = syscall.SyscallN(
+	result = callCOM(
 		container.VTable.FindConnectionPoint,
 		uintptr(unsafe.Pointer(container)),
 		uintptr(unsafe.Pointer(&iidIOPCDataCallback)),
@@ -578,7 +559,7 @@ func adviseDataCallback(items *iopcItemMgt, callback *dataCallbackObject) (*icon
 	}
 
 	var cookie uint32
-	result, _, _ := syscall.SyscallN(
+	result := callCOM(
 		point.VTable.Advise,
 		uintptr(unsafe.Pointer(point)),
 		uintptr(unsafe.Pointer(callback)),

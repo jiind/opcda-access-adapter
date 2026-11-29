@@ -155,6 +155,12 @@ AddItems, Read, and Write pin their request buffers and COM output
 addresses during the call. The Windows regression grows the Go stack
 before the test callback reads the buffers and returns the results.
 
+Subscription setup, Browse, property calls, and local registration
+enumeration also preserve Go buffer addresses across COM reentry. Native
+regressions exercise a configured deadband and the source's revised rate,
+a Browse result and its end-of-enumeration signal, and a mixed property
+result. [COM reentry coverage](validation/compatibility.md#com-reentry-in-setup-and-discovery)
+
 The real-DA fixture's guided service checks verify both startup records after
 the Application Event Log record ID captured before installation. The 386 and
 amd64 jobs passed occupied-listener rollback, same-config retry, and duplicate

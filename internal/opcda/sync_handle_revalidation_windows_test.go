@@ -96,7 +96,7 @@ func newSyncHandleFixture() *syncHandleFixture {
 			}
 			// Exercise a Go callback that grows the caller's stack while COM
 			// still holds its output addresses.
-			growSyncFixtureStack(96)
+			growCOMCallbackStack(96)
 			definition := (*opcItemDef)(comPointer(definitions))
 			if definition.ItemID == nil {
 				return eInvalidArg
@@ -105,9 +105,9 @@ func newSyncHandleFixture() *syncHandleFixture {
 			if units[len(changingFixtureItemID)] != 0 || string(utf16.Decode(units[:len(changingFixtureItemID)])) != changingFixtureItemID {
 				return eInvalidArg
 			}
-			results := copySyncFixtureArray([]opcItemResult{{ServerHandle: 21, CanonicalDataType: uint16(VTI4), AccessRights: 3}})
-			errors := copySyncFixtureArray([]int32{0})
-			return replySyncFixturePair(resultsOut, errorsOut, results, errors, SOK)
+			results := copyCOMTestArray([]opcItemResult{{ServerHandle: 21, CanonicalDataType: uint16(VTI4), AccessRights: 3}})
+			errors := copyCOMTestArray([]int32{0})
+			return replyCOMTestArrays(resultsOut, errorsOut, results, errors, SOK)
 		}),
 	}}
 	fixture.session.syncIO = &iopcSyncIO{VTable: &iopcSyncIOVTable{
@@ -115,7 +115,7 @@ func newSyncHandleFixture() *syncHandleFixture {
 			if source != opcDataSourceDevice || count != 2 {
 				return eInvalidArg
 			}
-			growSyncFixtureStack(32)
+			growCOMCallbackStack(32)
 			handles, itemErrors, overall := fixture.syncResult(count, requested)
 			states := make([]opcItemState, len(handles))
 			for i, handle := range handles {
@@ -125,19 +125,19 @@ func newSyncHandleFixture() *syncHandleFixture {
 					binary.LittleEndian.PutUint32(states[i].Value.Data[:], handle)
 				}
 			}
-			return replySyncFixturePair(resultsOut, errorsOut, copySyncFixtureArray(states), copySyncFixtureArray(itemErrors), overall)
+			return replyCOMTestArrays(resultsOut, errorsOut, copyCOMTestArray(states), copyCOMTestArray(itemErrors), overall)
 		}),
 		Write: syscall.NewCallback(func(_, count, requested, values, errorsOut uintptr) uintptr {
 			if count != 2 {
 				return eInvalidArg
 			}
-			growSyncFixtureStack(32)
+			growCOMCallbackStack(32)
 			samples := unsafe.Slice((*variant)(comPointer(values)), int(count))
 			if samples[0].VT != uint16(VTI4) || samples[1].VT != uint16(VTI4) {
 				return eInvalidArg
 			}
 			_, itemErrors, overall := fixture.syncResult(count, requested)
-			pointer := copySyncFixtureArray(itemErrors)
+			pointer := copyCOMTestArray(itemErrors)
 			if pointer == nil {
 				return uintptr(0x8007000E) // E_OUTOFMEMORY
 			}
@@ -146,21 +146,6 @@ func newSyncHandleFixture() *syncHandleFixture {
 		}),
 	}}
 	return fixture
-}
-
-//go:noinline
-func growSyncFixtureStack(depth int) byte {
-	var page [4096]byte
-	if depth == 0 {
-		return touchSyncFixturePage(&page)
-	}
-	return growSyncFixtureStack(depth-1) ^ touchSyncFixturePage(&page)
-}
-
-//go:noinline
-func touchSyncFixturePage(page *[4096]byte) byte {
-	page[0]++
-	return page[0]
 }
 
 func (fixture *syncHandleFixture) syncResult(count, requested uintptr) ([]uint32, []int32, HRESULT) {
@@ -175,25 +160,4 @@ func (fixture *syncHandleFixture) syncResult(count, requested uintptr) ([]uint32
 		}
 	}
 	return handles, errors, overall
-}
-
-func copySyncFixtureArray[T any](values []T) unsafe.Pointer {
-	address, _, _ := ole32.NewProc("CoTaskMemAlloc").Call(uintptr(len(values)) * unsafe.Sizeof(values[0]))
-	if address == 0 {
-		return nil
-	}
-	pointer := comPointer(address)
-	copy(unsafe.Slice((*T)(pointer), len(values)), values)
-	return pointer
-}
-
-func replySyncFixturePair(resultsOut, errorsOut uintptr, results, itemErrors unsafe.Pointer, result HRESULT) uintptr {
-	if results == nil || itemErrors == nil {
-		coTaskMemFree(results)
-		coTaskMemFree(itemErrors)
-		return uintptr(0x8007000E) // E_OUTOFMEMORY
-	}
-	*(*unsafe.Pointer)(comPointer(resultsOut)) = results
-	*(*unsafe.Pointer)(comPointer(errorsOut)) = itemErrors
-	return callResult(result)
 }

@@ -1198,6 +1198,9 @@ func TestReadNamesTheParameterItRefuses(t *testing.T) {
 	if status := statusOfError(t, err); status != StatusBadMaxAgeInvalid {
 		t.Fatalf("negative maxAge = %s, want Bad_MaxAgeInvalid", status.Hex())
 	}
+	if len(runtime.readRequest.Items) != 0 {
+		t.Fatal("negative maxAge reached the DA runtime")
+	}
 
 	// Table 180 defines four values that name timestamps. INVALID is "no value
 	// specified", and anything past it is not in the table at all.

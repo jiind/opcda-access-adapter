@@ -99,7 +99,7 @@ at the signed 32-bit maximum. Part 8 specifies Device Read for DA 2.05a, where
 `maxAge` has no effect on source selection. The adapter uses an inactive DA
 group for these reads, following design §16.2.
 [OPC UA Part 4, Table 47](https://reference.opcfoundation.org/specs/OPC-10000-4/5.11.2.2),
-[OPC UA Part 8, A.3.3](https://reference.opcfoundation.org/specs/OPC-10000-8/full)
+[OPC UA Part 8, A.3.3](https://reference.opcfoundation.org/specs/OPC-10000-8/a-3-3)
 
 ## Timestamps
 

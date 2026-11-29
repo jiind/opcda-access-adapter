@@ -242,10 +242,11 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 			return uacpError(StatusBadNodeIdUnknown, "no DA item node for %q", itemID)
 		}
 		key := populationKey{node: nodeKey(id), generation: generation, propertyRevision: node.propertyRevision}
+		itemType, _, _ := node.typeAtGeneration(generation)
 		p.mu.Lock()
 		if record, ok := p.recent(key, now); ok &&
 			node.hasCurrentProperties(key.generation) &&
-			sameCanonicalType(record.itemType, node.canonicalType) {
+			sameCanonicalType(record.itemType, itemType) {
 			p.mu.Unlock()
 			return nil
 		}

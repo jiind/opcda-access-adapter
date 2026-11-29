@@ -745,12 +745,14 @@ func (s *DataAccessService) readAttribute(ctx context.Context, node *Node, attri
 		if node.Class != NodeClassVariable {
 			return failedDataValue(StatusBadAttributeIDInvalid)
 		}
-		variant = Variant{Type: BuiltInNodeID, Value: node.DataType}
+		_, dataType, _ := node.typeAtGeneration(connectionGeneration)
+		variant = Variant{Type: BuiltInNodeID, Value: dataType}
 	case AttributeValueRank:
 		if node.Class != NodeClassVariable {
 			return failedDataValue(StatusBadAttributeIDInvalid)
 		}
-		variant = Variant{Type: BuiltInInt32, Value: node.ValueRank}
+		_, _, valueRank := node.typeAtGeneration(connectionGeneration)
+		variant = Variant{Type: BuiltInInt32, Value: valueRank}
 	case AttributeAccessLevel, AttributeUserAccessLevel:
 		if node.Class != NodeClassVariable {
 			return failedDataValue(StatusBadAttributeIDInvalid)
@@ -889,7 +891,7 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 			results[index] = StatusBadNotWritable
 			continue
 		}
-		item, ok := writeItemForNode(node, target.Value.Value)
+		item, ok := writeItemForNode(node, target.Value.Value, connectionGeneration)
 		if !ok {
 			results[index] = StatusBadTypeMismatch
 			continue
@@ -970,14 +972,15 @@ func (s *DataAccessService) writeToSource(ctx context.Context, items []opcda.Wri
 // share a UA scalar type. Until AddItems has supplied it, the UA Variant
 // determines the requested VARTYPE and the DA runtime checks it against the
 // source's canonical type before issuing the Write.
-func writeItemForNode(node *Node, variant Variant) (opcda.WriteItem, bool) {
+func writeItemForNode(node *Node, variant Variant, connectionGeneration uint64) (opcda.WriteItem, bool) {
+	canonicalType, _, valueRank := node.typeAtGeneration(connectionGeneration)
 	// An array node's DataType describes its elements. A matching scalar
 	// Variant still cannot write that node.
-	if variant.IsNull() || variant.IsArray || node.ValueRank >= ValueRankOneOrMoreDimensions {
+	if variant.IsNull() || variant.IsArray || valueRank >= ValueRankOneOrMoreDimensions {
 		return opcda.WriteItem{}, false
 	}
-	if node.canonicalType != nil {
-		varType := *node.canonicalType
+	if canonicalType != nil {
+		varType := *canonicalType
 		if !variantMatchesVarType(variant, varType) {
 			return opcda.WriteItem{}, false
 		}

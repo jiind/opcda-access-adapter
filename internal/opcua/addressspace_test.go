@@ -285,7 +285,7 @@ func TestReadTeachesTheAddressSpaceAnArrayType(t *testing.T) {
 	if initial.ValueRank != ValueRankAny || initial.DataTypeKnown {
 		t.Fatal("learning the array type changed a node already held by a reader")
 	}
-	if _, accepted := writeItemForNode(node, Variant{Type: BuiltInInt32, Value: int32(2)}); accepted {
+	if _, accepted := writeItemForNode(node, Variant{Type: BuiltInInt32, Value: int32(2)}, 0); accepted {
 		t.Fatal("a matching scalar type was accepted for an array node")
 	}
 }

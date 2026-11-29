@@ -408,7 +408,12 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 		return nil, uacpError(StatusBadOutOfService, "the DA item changed during property discovery")
 	}
 	item := *previous
-	variableType := variableTypeFor(available, facts.euType, &item)
+	itemType, _, _ := item.typeAtGeneration(generation)
+	var typedItem *Node
+	if itemType != nil {
+		typedItem = &item
+	}
+	variableType := variableTypeFor(available, facts.euType, typedItem)
 	others := otherPropertiesFor(available, variableType.Properties)
 	proposed := make([]*Node, 0, len(variableType.Properties)+len(others))
 	for _, binding := range variableType.Properties {
@@ -470,7 +475,7 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 		s.nodes[nodeKey(property.ID)] = property
 	}
 	s.nodes[key] = &item
-	return item.canonicalType, nil
+	return itemType, nil
 }
 
 // clearItemProperties retires the property nodes and derived attributes on a

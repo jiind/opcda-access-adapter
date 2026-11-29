@@ -386,3 +386,107 @@ func TestRetiredAnalogMetadataCannotAuthorizePercentDeadband(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteAfterReconnectUsesTheCurrentCanonicalType(t *testing.T) {
+	const item opcda.DAItemID = "Vendor/Reconfigured"
+	id := ItemNodeID(item)
+	rights := opcda.DAAccessRights{Raw: 3, Read: true, Write: true}
+	oldType := opcda.VTI4 | opcda.VTArray
+	runtime := &stubRuntime{
+		connectionGeneration: 1,
+		readResults: []opcda.ReadResult{{
+			ItemID: item, CanonicalType: &oldType, AccessRights: &rights, HRESULTPresent: true,
+			RegistrationVersion: opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 1},
+			Value: &opcda.DAValue{
+				ItemID: item, VarType: oldType, QualityRaw: QualityGood,
+				Value: daArray(opcda.VTI4, []opcda.DADimension{{Length: 1}}, int32(1)),
+			},
+		}},
+		writeResults: []opcda.WriteResult{{
+			ItemID: item, HRESULTPresent: true, CanonicalType: opcda.VTR4, AccessRights: rights,
+			RegistrationVersion: opcda.ItemRegistrationVersion{ConnectionGeneration: 2, Sequence: 1},
+		}},
+	}
+	space := testAddressSpace(t)
+	service := dataServiceWithOneDAItem(t, space, runtime)
+	ctx := context.Background()
+	read, err := service.Read(ctx, readRequestFor(readValue(id)), channelEpoch)
+	if err != nil || len(read.Results) != 1 || read.Results[0].Status != StatusGood {
+		t.Fatalf("initial array Read failed, error %v", err)
+	}
+	metadata := func(wantType uint32, wantRank int32) {
+		t.Helper()
+		response, err := service.Read(ctx, readRequestFor(
+			ReadValueID{NodeID: id, AttributeID: AttributeDataType},
+			ReadValueID{NodeID: id, AttributeID: AttributeValueRank},
+		), channelEpoch)
+		if err != nil || len(response.Results) != 2 {
+			t.Fatalf("reading type attributes: %v", err)
+		}
+		gotType, ok := response.Results[0].Value.Value.(NodeID)
+		if !ok || response.Results[0].Status != StatusGood || !gotType.Equal(NumericNodeID(0, wantType)) {
+			t.Errorf("DataType = %v, want %d", response.Results[0].Value.Value, wantType)
+		}
+		if response.Results[1].Status != StatusGood || response.Results[1].Value.Value != wantRank {
+			t.Errorf("ValueRank = %v, want %d", response.Results[1].Value.Value, wantRank)
+		}
+	}
+	metadata(NodeIDInt32, ValueRankOneOrMoreDimensions)
+
+	runtime.connectionGeneration = 2
+	metadata(NodeIDBaseDataType, ValueRankAny)
+	request := directWriteForTest(item, AttributeValue)
+	request.NodesToWrite[0].Value.Value = Variant{Type: BuiltInFloat, Value: float32(1)}
+	write, err := service.Write(ctx, request, channelEpoch)
+	if err != nil || len(write.Results) != 1 || write.Results[0] != StatusGood || runtime.writeCalls != 1 {
+		t.Fatalf("explicit scalar Write after reconnect returned %v after %d source calls, error %v", write.Results, runtime.writeCalls, err)
+	}
+	if len(runtime.writeItems) != 1 || runtime.writeItems[0].ItemID != item || runtime.writeItems[0].VarType != opcda.VTR4 {
+		t.Fatal("the explicit Write did not carry the exact new type and item")
+	}
+	metadata(NodeIDFloat, ValueRankScalar)
+}
+
+func TestPropertyMappingUsesTheCurrentConnectionType(t *testing.T) {
+	const item opcda.DAItemID = "Vendor/Analog"
+	id := ItemNodeID(item)
+	runtime := &stubRuntime{
+		connectionGeneration: 1,
+		available: map[string][]opcda.AvailableProperty{
+			string(item): {
+				{ID: opcda.PropertyLowEU, VarType: opcda.VTR8},
+				{ID: opcda.PropertyHighEU, VarType: opcda.VTR8},
+			},
+		},
+	}
+	populator, space := newTestPopulator(t, runtime, DefaultPopulationLimits())
+	entries := []opcda.BrowseEntry{{Kind: opcda.BrowseEntryItem, Name: "Analog", ItemID: itemID(string(item))}}
+	if _, _, err := space.populateBranch(nil, nil, entries, testNodeBudget, 1); err != nil {
+		t.Fatal(err)
+	}
+	initial := opcda.ReadResult{
+		ItemID: item, CanonicalType: varType(opcda.VTR4),
+		RegistrationVersion: opcda.ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 1},
+	}
+	space.LearnFromRead(id, initial, 1)
+	discover := func(wantType uint32, wantCalls int) {
+		t.Helper()
+		if err := populator.EnsureItemProperties(context.Background(), item, channelEpoch); err != nil {
+			t.Fatal(err)
+		}
+		node, exists := space.Node(id)
+		if !exists || node.TypeDefinition.Numeric != wantType || runtime.availableCalls != wantCalls {
+			t.Fatalf("the property mapping did not report type %d after %d calls", wantType, wantCalls)
+		}
+	}
+	discover(NodeIDAnalogItemType, 1)
+
+	runtime.connectionGeneration = 2
+	if _, _, err := space.populateBranch(nil, nil, entries, testNodeBudget, 2); err != nil {
+		t.Fatal(err)
+	}
+	discover(NodeIDDataItemType, 2)
+	initial.RegistrationVersion.ConnectionGeneration = 2
+	space.LearnFromRead(id, initial, 2)
+	discover(NodeIDAnalogItemType, 3)
+}

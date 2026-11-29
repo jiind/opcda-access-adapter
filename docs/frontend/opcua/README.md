@@ -176,7 +176,7 @@ environment variables.
 | `OPCDA_OPCUA_LISTEN` | `127.0.0.1:4840` | OPC UA bind address |
 | `OPCDA_OPCUA_ENDPOINT_URL` | *required* | endpoint URL published to clients |
 | `OPCDA_OPCUA_APPLICATION_URI` | *required* | application identity, stable across restarts |
-| `OPCDA_OPCUA_NAMESPACE_URI` | *required* | this adapter's namespace, stable across restarts |
+| `OPCDA_OPCUA_NAMESPACE_URI` | *required* | DA source namespace, stable across restarts and distinct from the application URI |
 | `OPCDA_OPCUA_SECURITY_POLICY_URI` | *required* | SecurityPolicy URI |
 | `OPCDA_OPCUA_TRANSPORT_PROFILE_URI` | *required* | transport profile URI |
 | `OPCDA_OPCUA_SOURCE_FOLDER` | `Source` | folder name for the DA source |
@@ -185,7 +185,8 @@ environment variables.
 
 The operator supplies the required identity and profile URIs. Profile URIs
 come from the OPC Foundation profile database; the server does not verify them.
-The namespace URI must remain stable across restarts. Guided setup uses the
+The OPC UA standard namespace `http://opcfoundation.org/UA/` is reserved.
+Guided setup uses the
 application URI as `productUri` and `OPC DA Access Adapter` as `applicationName`;
 the environment-only path leaves those two optional fields empty by default.
 

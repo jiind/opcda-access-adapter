@@ -69,7 +69,7 @@ func opcuaSetupArguments() []string {
 		"--config", "adapter.json",
 		"--opcua-endpoint-url", "opc.tcp://127.0.0.1:4840",
 		"--opcua-application-uri", "urn:example:adapter",
-		"--opcua-namespace-uri", "urn:example:adapter",
+		"--opcua-namespace-uri", "urn:example:adapter:source",
 		"--opcua-security-policy-uri", "http://opcfoundation.org/UA/SecurityPolicy#None",
 		"--opcua-transport-profile-uri", "http://opcfoundation.org/UA-Profile/Transport/uatcp-uasc-uabinary",
 	}

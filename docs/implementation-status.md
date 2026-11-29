@@ -41,6 +41,10 @@ before creating a configuration file or starting a listener. The Windows
 fixture passed four refusal cases in all three entry points on 386 and amd64.
 [Advertised endpoint result](validation/compatibility.md#opc-ua-advertised-endpoint-url-validation)
 
+OPC UA configuration keeps the application and source namespace URIs
+distinct from each other and from the standard OPC UA namespace. The check
+runs before guided setup saves a configuration or the adapter starts.
+
 The OPC UA listener checks the requested resource before acknowledging Hello
 and returns `Bad_TcpEndpointUrlInvalid` for malformed or unrecognized URLs.
 The 386 and amd64 fixture jobs observed connection closure after all three

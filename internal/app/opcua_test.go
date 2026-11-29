@@ -22,7 +22,7 @@ func testOPCUAEndpoint() OPCUAFrontendConfig {
 		ApplicationName:     "OPC DA Access Adapter",
 		SecurityPolicyURI:   "urn:test:security-policy:none",
 		TransportProfileURI: "urn:test:transport:uatcp-uasc-uabinary",
-		NamespaceURI:        "urn:example:opcda-access-adapter",
+		NamespaceURI:        "urn:example:opcda-access-adapter:source",
 		SourceFolderName:    "Source",
 	}
 }
@@ -73,7 +73,23 @@ func TestOPCUAConfigRejectsAnUnusableEndpointBeforeSaving(t *testing.T) {
 	}
 }
 
-func TestOPCUAEnvironmentConfigChecksAdvertisedEndpoint(t *testing.T) {
+func TestOPCUAConfigRefusesAnAmbiguousNamespace(t *testing.T) {
+	endpoint := testOPCUAEndpoint()
+	endpoint.NamespaceURI = endpoint.ApplicationURI
+	source := opcda.SourceConfig{CLSID: "{00000000-0000-0000-0000-000000000001}"}
+	const diagnostic = "source namespace URI must differ from the application URI"
+	if _, err := GuidedSetupOPCUAConfig(source, "127.0.0.1:4840", endpoint, false); err == nil || !strings.Contains(err.Error(), diagnostic) {
+		t.Fatalf("unexpected guided configuration result %v", err)
+	}
+
+	stored := strings.Replace(storedOPCUAEndpoint, "urn:example:adapter:source", "urn:example:adapter", 1)
+	body := `{"version":3,` + testSource + `,"frontend":{"type":"opcua","opcuaListen":"127.0.0.1:4840",` + stored + `}}`
+	if _, err := LoadConfigFile(writeConfigFile(t, body)); err == nil || !strings.Contains(err.Error(), diagnostic) {
+		t.Fatalf("unexpected saved configuration result %v", err)
+	}
+}
+
+func TestOPCUAEnvironmentConfigChecksAdvertisedEndpointAndNamespace(t *testing.T) {
 	endpoint := testOPCUAEndpoint()
 	t.Setenv("OPCDA_FRONTEND", "opcua")
 	t.Setenv("OPCDA_SOURCE_PROG_ID", "")
@@ -84,6 +100,11 @@ func TestOPCUAEnvironmentConfigChecksAdvertisedEndpoint(t *testing.T) {
 	t.Setenv("OPCDA_OPCUA_TRANSPORT_PROFILE_URI", endpoint.TransportProfileURI)
 	t.Setenv("OPCDA_OPCUA_NAMESPACE_URI", endpoint.NamespaceURI)
 	if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "OPC UA endpoint URL requires a host") {
+		t.Fatalf("unexpected environment configuration result %v", err)
+	}
+	t.Setenv("OPCDA_OPCUA_ENDPOINT_URL", endpoint.EndpointURL)
+	t.Setenv("OPCDA_OPCUA_NAMESPACE_URI", endpoint.ApplicationURI)
+	if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "source namespace URI must differ") {
 		t.Fatalf("unexpected environment configuration result %v", err)
 	}
 }

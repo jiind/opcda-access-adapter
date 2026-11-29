@@ -958,7 +958,7 @@ function Test-GuidedSetupWindowsService {
     }
 }
 
-function Test-OPCUAAdvertisedEndpointRefusal {
+function Test-OPCUAConfigurationRefusal {
     param(
         [string[]]$SetupOptions,
         [string]$Answers,
@@ -966,25 +966,33 @@ function Test-OPCUAAdvertisedEndpointRefusal {
         [string]$ConfigPath
     )
 
-    $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+    $rawConfig = Get-Content -LiteralPath $ConfigPath -Raw
+    $validEndpoint = ($rawConfig | ConvertFrom-Json).frontend.opcua
     $configDirectory = Split-Path -Parent $ConfigPath
-    $guidedPath = Join-Path $configDirectory 'invalid-guided-endpoint.json'
-    $storedPath = Join-Path $configDirectory 'invalid-stored-endpoint.json'
-    $setup = @('setup', '--config', $guidedPath, '--service-name', $ServiceName) + $SetupOptions
-    $cases = @(
-        @{ URL = 'opc.tcp://127.0.0.1:0/source'; Diagnostic = 'port must be between 1 and 65535' },
-        @{ URL = 'opc.tcp:///source'; Diagnostic = 'requires a host' },
-        @{ URL = 'https://127.0.0.1:4840/source'; Diagnostic = 'must use the opc\.tcp scheme' },
-        @{ URL = 'opc.tcp://0.0.0.0:4840/source'; Diagnostic = 'requires a concrete host address' }
+    $guidedPath = Join-Path $configDirectory 'invalid-guided-opcua.json'
+    $storedPath = Join-Path $configDirectory 'invalid-stored-opcua.json'
+    $setup = @('setup', '--config', $guidedPath, '--service-name', $ServiceName,
+        '--opcua-endpoint-url', $validEndpoint.endpointUrl) + $SetupOptions
+    $endpointCases = @(
+        @{ Flag = '--opcua-endpoint-url'; Field = 'endpointUrl'; Value = 'opc.tcp://127.0.0.1:0/source'; Diagnostic = 'endpoint URL port must be between 1 and 65535' },
+        @{ Flag = '--opcua-endpoint-url'; Field = 'endpointUrl'; Value = 'opc.tcp:///source'; Diagnostic = 'endpoint URL requires a host' },
+        @{ Flag = '--opcua-endpoint-url'; Field = 'endpointUrl'; Value = 'https://127.0.0.1:4840/source'; Diagnostic = 'endpoint URL must use the opc\.tcp scheme' },
+        @{ Flag = '--opcua-endpoint-url'; Field = 'endpointUrl'; Value = 'opc.tcp://0.0.0.0:4840/source'; Diagnostic = 'endpoint URL requires a concrete host address' }
     )
-    foreach ($case in $cases) {
-        $diagnostic = "OPC UA endpoint URL $($case.Diagnostic)"
-        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList ($setup + @('--opcua-endpoint-url', $case.URL)) `
+    $namespaceCases = @(
+        @{ Flag = '--opcua-namespace-uri'; Field = 'namespaceUri'; Value = $validEndpoint.applicationUri; Diagnostic = 'source namespace URI must differ from the application URI' },
+        @{ Flag = '--opcua-namespace-uri'; Field = 'namespaceUri'; Value = 'http://opcfoundation.org/UA/'; Diagnostic = 'source namespace URI matches the reserved standard namespace URI' },
+        @{ Flag = '--opcua-application-uri'; Field = 'applicationUri'; Value = 'http://opcfoundation.org/UA/'; Diagnostic = 'application URI matches the reserved standard namespace URI' }
+    )
+    foreach ($case in ($endpointCases + $namespaceCases)) {
+        $diagnostic = "OPC UA $($case.Diagnostic)"
+        Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList ($setup + @($case.Flag, $case.Value)) `
             -StandardInputText $Answers -TimeoutSeconds 30 -ExpectedExitCode 2 -ExpectedErrorPattern "build guided configuration: .*$diagnostic"
-        Assert-True (-not (Test-Path -LiteralPath $guidedPath)) 'setup wrote an invalid OPC UA endpoint configuration'
+        Assert-True (-not (Test-Path -LiteralPath $guidedPath)) 'setup wrote an invalid OPC UA configuration'
         Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
 
-        $config.frontend.opcua.endpointUrl = $case.URL
+        $config = $rawConfig | ConvertFrom-Json
+        $config.frontend.opcua.PSObject.Properties[$case.Field].Value = $case.Value
         [IO.File]::WriteAllText($storedPath, ($config | ConvertTo-Json -Depth 8))
         Invoke-NativeProcess -FilePath $script:AdapterExecutable -ArgumentList @('run', '--config', $storedPath) `
             -TimeoutSeconds 30 -ExpectedExitCode 1 -ExpectedErrorPattern "run configured adapter: .*$diagnostic"
@@ -992,7 +1000,8 @@ function Test-OPCUAAdvertisedEndpointRefusal {
             -TimeoutSeconds 60 -ExpectedExitCode 1 -ExpectedErrorPattern "validate service configuration: .*$diagnostic"
         Assert-ServiceRegistrationAbsent -ServiceName $ServiceName
     }
-    Write-Host "OPCUA_ADVERTISED_ENDPOINT_REFUSAL_PASS arch=$AdapterArch cases=$($cases.Count) guided=true fileRun=true service=true configCreated=false"
+    Write-Host "OPCUA_ADVERTISED_ENDPOINT_REFUSAL_PASS arch=$AdapterArch cases=$($endpointCases.Count) guided=true fileRun=true service=true configCreated=false"
+    Write-Host "OPCUA_NAMESPACE_URI_REFUSAL_PASS arch=$AdapterArch cases=$($namespaceCases.Count) guided=true fileRun=true service=true configCreated=false"
 }
 
 function Test-GuidedSetupWindowsServiceForFrontend {
@@ -1080,7 +1089,7 @@ function Test-GuidedSetupWindowsServiceForFrontend {
         ) -TimeoutSeconds 60
         Assert-ServiceRegistrationAbsent -ServiceName $serviceName
         if ($Frontend -eq 'opcua') {
-            Test-OPCUAAdvertisedEndpointRefusal -SetupOptions $setupOptions -Answers $answers -ServiceName $serviceName -ConfigPath $configPath
+            Test-OPCUAConfigurationRefusal -SetupOptions $setupOptions -Answers $answers -ServiceName $serviceName -ConfigPath $configPath
             Write-Host "OPCUA_SERVICE_ADVERTISED_ENDPOINT_PASS arch=$AdapterArch distinctBindHost=true resourcePath=true discoveryURL=true"
         }
         Write-Host "GUIDED_SETUP_${label}_SERVICE_PASS arch=$AdapterArch account=LocalService configVersion=$($script:ConfigFileVersion) source=exact-clsid frontend=$Frontend writeEnabled=false"

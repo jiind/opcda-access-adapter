@@ -284,6 +284,8 @@ type AddressSpaceConfig struct {
 	BuildDate        time.Time
 }
 
+const standardNamespaceURI = "http://opcfoundation.org/UA/"
+
 func (config AddressSpaceConfig) validate() error {
 	if config.NamespaceURI == "" {
 		return fmt.Errorf("a namespace URI is required and must be stable across restarts")
@@ -294,6 +296,15 @@ func (config AddressSpaceConfig) validate() error {
 		// a missing label.
 		return fmt.Errorf("an application URI is required: it is this server's identity " +
 			"at index 1 of the namespace table")
+	}
+	if config.ApplicationURI == standardNamespaceURI {
+		return fmt.Errorf("the OPC UA application URI matches the reserved standard namespace URI")
+	}
+	if config.NamespaceURI == standardNamespaceURI {
+		return fmt.Errorf("the OPC UA source namespace URI matches the reserved standard namespace URI")
+	}
+	if config.NamespaceURI == config.ApplicationURI {
+		return fmt.Errorf("the OPC UA source namespace URI must differ from the application URI")
 	}
 	if config.SourceFolderName == "" {
 		return fmt.Errorf("a source folder name is required")
@@ -354,24 +365,11 @@ func NewAddressSpace(config AddressSpaceConfig) (*AddressSpace, error) {
 	return space, nil
 }
 
-// NamespaceURIs is the server's namespace table: index 0 is the OPC UA
-// namespace and index 1 is this adapter's.
-// NamespaceURIs is the namespace table, in the order OPC 10000-5 8.3.2 fixes.
-//
-// "Index 0 is reserved for the OPC UA namespace, and index 1 is reserved for
-// the local Server", and "the ApplicationUri of an OPC UA Server shall be
-// identical to the URI set in index 0 of the ServerArray and index 1 of the
-// NamespaceArray". So index 1 is the ApplicationUri and nothing else.
-//
-// This adapter's own nodes therefore start at index 2. The two URIs are
-// separate on purpose: an ApplicationUri commonly names a host, while design
-// §35.2 requires a namespace URI that stays stable across restarts because the
-// index is not identity. Putting the stable one at index 1 would have made it
-// the server's identity as well, and the two do differ -- this project's own
-// interop harness sets them to different values.
+// NamespaceURIs puts the standard and application URIs at the indices
+// reserved by OPC 10000-5, then the stable namespace for DA nodes at index 2.
 func (s *AddressSpace) NamespaceURIs() []string {
 	return []string{
-		"http://opcfoundation.org/UA/",
+		standardNamespaceURI,
 		s.config.ApplicationURI,
 		s.config.NamespaceURI,
 	}

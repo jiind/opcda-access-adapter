@@ -47,8 +47,7 @@ func testListenerConfig() ListenerConfig {
 	config := DefaultListenerConfig()
 	config.Endpoint = testEndpointConfig()
 	config.AddressSpace = AddressSpaceConfig{
-		NamespaceURI:     "urn:example:opcda-access-adapter",
-		ApplicationURI:   "urn:example:opcda-access-adapter:server",
+		NamespaceURI:     "urn:example:opcda-access-adapter:source",
 		SourceFolderName: "Source",
 	}
 	return config

@@ -188,6 +188,10 @@ type Node struct {
 	AccessLevel       byte
 	AccessRightsKnown bool
 	accessGeneration  uint64
+	// populationGeneration identifies the DA connection that supplied the
+	// node's forward references and discovered item properties.
+	populationGeneration uint64
+	propertiesDiscovered bool
 	// DataTypeKnown records whether the canonical DA type has a concrete UA
 	// mapping. The source typically supplies the type in an AddItems result.
 	DataTypeKnown bool
@@ -241,6 +245,10 @@ type Node struct {
 // space rather than from the DA source.
 func (n *Node) IsLocalVariable() bool {
 	return n != nil && n.Class == NodeClassVariable && n.LocalValue != nil
+}
+
+func (n *Node) hasCurrentProperties(generation uint64) bool {
+	return n.propertiesDiscovered && n.populationGeneration == generation
 }
 
 // staticLocalValue holds a value that does not change between reads.
@@ -706,27 +714,38 @@ func (s *AddressSpace) ResolveVariable(id NodeID, maxNodes int) (*Node, bool) {
 // path names. It replaces whatever that node previously referenced, so a
 // re-browse reflects the source rather than accumulating stale nodes.
 func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry) error {
-	return s.populateBranch(path, entries, math.MaxInt, 0)
+	return s.populateBranch(path, NodeID{}, entries, math.MaxInt, 0)
 }
 
-func (s *AddressSpace) populateBranch(path []string, entries []opcda.BrowseEntry, maxNodes int, connectionGeneration uint64) error {
+func (s *AddressSpace) branchID(path []string) (NodeID, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.branchIDLocked(path)
+}
+
+func (s *AddressSpace) branchIDLocked(path []string) (NodeID, bool) {
+	if len(path) == 0 {
+		return s.sourceFolder, true
+	}
+	id, ok := s.branchIDs[branchPathKey(path)]
+	return id, ok
+}
+
+func (s *AddressSpace) populateBranch(path []string, expected NodeID, entries []opcda.BrowseEntry, maxNodes int, connectionGeneration uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// A branch identifier carries the ItemID the source gave it, which the
-	// path alone does not supply, so the parent is found through the index
-	// rather than rebuilt from the path.
-	parentID := s.sourceFolder
-	if len(path) > 0 {
-		known, ok := s.branchIDs[branchPathKey(path)]
-		if !ok {
-			return uacpError(StatusBadInternalError, "browse path %v has no node", path)
-		}
-		parentID = known
+	parentID, ok := s.branchIDLocked(path)
+	if !ok || (!expected.IsNull() && !parentID.Equal(expected)) {
+		return uacpError(StatusBadNodeIdUnknown, "browse path %v has no matching node", path)
 	}
-	parent, ok := s.nodes[nodeKey(parentID)]
+	parentKey := nodeKey(parentID)
+	previous, ok := s.nodes[parentKey]
 	if !ok {
-		return uacpError(StatusBadInternalError, "browse path %v has no node", path)
+		return uacpError(StatusBadNodeIdUnknown, "browse path %v has no node", path)
+	}
+	if previous.populationGeneration > connectionGeneration {
+		return uacpError(StatusBadNotConnected, "the DA connection changed during Browse")
 	}
 
 	// Count distinct additions while holding the same lock as the update.
@@ -749,14 +768,16 @@ func (s *AddressSpace) populateBranch(path []string, entries []opcda.BrowseEntry
 		}
 	}
 
-	// Keep the inverse references that lead back up; replace the forward ones.
-	retained := make([]Reference, 0, len(parent.References))
-	for _, reference := range parent.References {
+	// Publish a new snapshot so a concurrent Browse can finish reading the
+	// previous references. The source supplies this branch's forward links.
+	parent := *previous
+	parent.populationGeneration = connectionGeneration
+	parent.References = make([]Reference, 0, len(previous.References))
+	for _, reference := range previous.References {
 		if !reference.IsForward {
-			retained = append(retained, reference)
+			parent.References = append(parent.References, reference)
 		}
 	}
-	parent.References = retained
 
 	for index, entry := range entries {
 		id := ids[index]
@@ -776,9 +797,10 @@ func (s *AddressSpace) populateBranch(path []string, entries []opcda.BrowseEntry
 		if entry.Kind == opcda.BrowseEntryItem {
 			reference = NumericNodeID(0, NodeIDHasComponent)
 		}
-		addForward(parent, reference, child)
-		addInverse(child, reference, parent)
+		addForward(&parent, reference, child)
+		addInverse(child, reference, &parent)
 	}
+	s.nodes[parentKey] = &parent
 	return nil
 }
 
@@ -801,13 +823,31 @@ func browseEntryID(path []string, entry opcda.BrowseEntry) (NodeID, error) {
 }
 
 func nodeForEntry(id NodeID, entry opcda.BrowseEntry, previous *Node, connectionGeneration uint64) *Node {
+	canonicalType := entry.CanonicalType
+	if canonicalType == nil && previous != nil {
+		// A fresh Browse normally omits the type that AddItems supplied.
+		canonicalType = previous.canonicalType
+	}
+	node := &Node{
+		ID:                   id,
+		populationGeneration: connectionGeneration,
+	}
+	if previous != nil && previous.populationGeneration == connectionGeneration &&
+		sameCanonicalType(previous.canonicalType, canonicalType) {
+		// The parent Browse only reports that this node still exists. Keep
+		// forward references and properties discovered by browsing the node.
+		*node = *previous
+		node.References = nil
+		for _, reference := range previous.References {
+			if reference.IsForward {
+				node.References = append(node.References, reference)
+			}
+		}
+	}
 	// BrowseName and DisplayName come from what DA Browse returned. Design
 	// §35.2 forbids tidying them: no case changes and no delimiter rewriting.
-	node := &Node{
-		ID:          id,
-		BrowseName:  QualifiedName{Namespace: AdapterNamespaceIndex, Name: entry.Name},
-		DisplayName: LocalizedText{Text: entry.Name},
-	}
+	node.BrowseName = QualifiedName{Namespace: AdapterNamespaceIndex, Name: entry.Name}
+	node.DisplayName = LocalizedText{Text: entry.Name}
 	if entry.Kind == opcda.BrowseEntryBranch {
 		node.Class = NodeClassObject
 		node.TypeDefinition = NumericNodeID(0, NodeIDFolderType)
@@ -816,14 +856,11 @@ func nodeForEntry(id NodeID, entry opcda.BrowseEntry, previous *Node, connection
 
 	node.Class = NodeClassVariable
 	node.ItemID = *entry.ItemID
-	// Annex A.3.1.3 describes the default until item properties are known.
-	node.TypeDefinition = NumericNodeID(0, NodeIDDataItemType)
-	node.ValueRank = ValueRankAny
-	node.DataType = NumericNodeID(0, NodeIDBaseDataType)
-	canonicalType := entry.CanonicalType
-	if canonicalType == nil && previous != nil {
-		// A fresh Browse normally omits the type that AddItems supplied.
-		canonicalType = previous.canonicalType
+	if node.TypeDefinition.IsNull() {
+		// Annex A.3.1.3 describes the default until properties are known.
+		node.TypeDefinition = NumericNodeID(0, NodeIDDataItemType)
+		node.ValueRank = ValueRankAny
+		node.DataType = NumericNodeID(0, NodeIDBaseDataType)
 	}
 	if canonicalType != nil {
 		applyDAVariableType(node, *canonicalType)

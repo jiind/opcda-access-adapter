@@ -1131,7 +1131,11 @@ func TestScanRateBecomesMinimumSamplingInterval(t *testing.T) {
 		t.Fatalf("an unstated interval answered %s", response.Results[0].Status.Hex())
 	}
 
-	space.NoteScanRate("Test/Float", 250)
+	if _, err := space.attachItemProperties("Test/Float", nil, itemPropertyFacts{
+		scanRate: 250, scanRateKnown: true,
+	}, testNodeBudget, 0); err != nil {
+		t.Fatal(err)
+	}
 	response, err = service.Read(context.Background(), readRequestFor(target), time.Now())
 	if err != nil {
 		t.Fatalf("Read: %v", err)

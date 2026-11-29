@@ -59,6 +59,11 @@ type populationRecord struct {
 	itemType *opcda.DAVarType
 }
 
+type populationKey struct {
+	node       string
+	generation uint64
+}
+
 // Populator fills the address space from DA Browse on demand.
 type Populator struct {
 	space   *AddressSpace
@@ -66,8 +71,8 @@ type Populator struct {
 	limits  PopulationLimits
 
 	mu       sync.Mutex
-	browsed  map[string]populationRecord
-	inflight map[string]chan struct{}
+	browsed  map[populationKey]populationRecord
+	inflight map[populationKey]chan struct{}
 }
 
 func NewPopulator(space *AddressSpace, runtime opcda.Runtime, limits PopulationLimits) (*Populator, error) {
@@ -81,22 +86,9 @@ func NewPopulator(space *AddressSpace, runtime opcda.Runtime, limits PopulationL
 		space:    space,
 		runtime:  runtime,
 		limits:   limits,
-		browsed:  make(map[string]populationRecord),
-		inflight: make(map[string]chan struct{}),
+		browsed:  make(map[populationKey]populationRecord),
+		inflight: make(map[populationKey]chan struct{}),
 	}, nil
-}
-
-// pathKey renders a browse path as a map key. A separator no DA name can
-// contain keeps two different paths from colliding.
-func pathKey(path []string) string {
-	key := ""
-	for index, segment := range path {
-		if index > 0 {
-			key += "\x1f"
-		}
-		key += segment
-	}
-	return key
 }
 
 // EnsureBranch browses the DA path behind a node if it has not been browsed
@@ -106,11 +98,19 @@ func pathKey(path []string) string {
 // clients asking for the same branch wait on one call rather than queueing
 // several identical ones.
 func (p *Populator) EnsureBranch(ctx context.Context, path []string, now time.Time) error {
+	return p.ensureBranch(ctx, path, NodeID{}, now)
+}
+
+func (p *Populator) ensureBranch(ctx context.Context, path []string, expected NodeID, now time.Time) error {
 	if len(path) > p.limits.MaxDepth {
 		return uacpError(StatusBadTooManyOperations,
 			"browse depth %d exceeds the %d limit", len(path), p.limits.MaxDepth)
 	}
-	key := pathKey(path)
+	id, ok := p.space.branchID(path)
+	if !ok || (!expected.IsNull() && !id.Equal(expected)) {
+		return uacpError(StatusBadNodeIdUnknown, "browse path %v has no matching node", path)
+	}
+	key := p.populationKeyFor(ctx, id)
 
 	p.mu.Lock()
 	if browsedAt, ok := p.browsed[key]; ok && now.Sub(browsedAt.at) < p.limits.RefreshInterval {
@@ -141,7 +141,7 @@ func (p *Populator) EnsureBranch(ctx context.Context, path []string, now time.Ti
 	p.inflight[key] = done
 	p.mu.Unlock()
 
-	err := p.browse(ctx, path, key, now)
+	err := p.browse(ctx, path, id, key, now)
 	p.mu.Lock()
 	delete(p.inflight, key)
 	p.mu.Unlock()
@@ -149,18 +149,31 @@ func (p *Populator) EnsureBranch(ctx context.Context, path []string, now time.Ti
 	return err
 }
 
-func (p *Populator) browse(ctx context.Context, path []string, key string, now time.Time) error {
+func (p *Populator) populationKeyFor(ctx context.Context, id NodeID) populationKey {
+	return populationKey{node: nodeKey(id), generation: p.runtime.Status(ctx).ConnectionGeneration}
+}
+
+func (p *Populator) checkGeneration(ctx context.Context, key populationKey) error {
+	if p.runtime.Status(ctx).ConnectionGeneration != key.generation {
+		return uacpError(StatusBadNotConnected, "the DA connection changed during address space discovery")
+	}
+	return nil
+}
+
+func (p *Populator) browse(ctx context.Context, path []string, id NodeID, key populationKey, now time.Time) error {
 	browseCtx, cancel := context.WithTimeout(ctx, p.limits.RequestTimeout)
 	defer cancel()
 
-	connectionGeneration := p.runtime.Status(browseCtx).ConnectionGeneration
 	result, err := p.runtime.Browse(browseCtx, opcda.BrowseRequest{
 		Path: path, Filter: opcda.BrowseFilterAll,
 	})
 	if err != nil {
 		return err
 	}
-	if err := p.space.populateBranch(path, result.Entries, p.limits.MaxNodes, connectionGeneration); err != nil {
+	if err := p.checkGeneration(browseCtx, key); err != nil {
+		return err
+	}
+	if err := p.space.populateBranch(path, id, result.Entries, p.limits.MaxNodes, key.generation); err != nil {
 		return err
 	}
 
@@ -214,7 +227,7 @@ func splitBranchPath(encoded string) []string {
 func (p *Populator) Invalidate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.browsed = make(map[string]populationRecord)
+	p.browsed = make(map[populationKey]populationRecord)
 }
 
 // BrowsedBranchCount reports how many branches are cached, for diagnostics.
@@ -224,11 +237,6 @@ func (p *Populator) BrowsedBranchCount() int {
 	return len(p.browsed)
 }
 
-// itemPropertiesKey namespaces a discovery in the same map branch browses use.
-// A branch key is a path and an item key is an ItemID, and the prefix keeps a
-// path from ever colliding with an ItemID that spells the same thing.
-func itemPropertiesKey(itemID opcda.DAItemID) string { return "properties\x1f" + string(itemID) }
-
 // EnsureItemProperties asks the source which OPC 10000-8 Table A.1 properties
 // an item has and attaches the corresponding property nodes.
 //
@@ -236,13 +244,18 @@ func itemPropertiesKey(itemID opcda.DAItemID) string { return "properties\x1f" +
 // no properties to offer, the item simply has none, and browsing it succeeds
 // with the references it does have.
 func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAItemID, now time.Time) error {
-	key := itemPropertiesKey(itemID)
+	id := ItemNodeID(itemID)
 
 	for {
-		itemType := p.itemCanonicalType(itemID)
+		key := p.populationKeyFor(ctx, id)
+		node, exists := p.space.Node(id)
+		if !exists {
+			return uacpError(StatusBadNodeIdUnknown, "no DA item node for %q", itemID)
+		}
 		p.mu.Lock()
 		if record, ok := p.browsed[key]; ok && now.Sub(record.at) < p.limits.RefreshInterval &&
-			sameCanonicalType(record.itemType, itemType) {
+			node.hasCurrentProperties(key.generation) &&
+			sameCanonicalType(record.itemType, node.canonicalType) {
 			p.mu.Unlock()
 			return nil
 		}
@@ -275,33 +288,22 @@ func (p *Populator) EnsureItemProperties(ctx context.Context, itemID opcda.DAIte
 	}
 }
 
-func (p *Populator) itemCanonicalType(itemID opcda.DAItemID) *opcda.DAVarType {
-	if node, ok := p.space.Node(ItemNodeID(itemID)); ok {
-		return node.canonicalType
-	}
-	return nil
-}
-
 func sameCanonicalType(a, b *opcda.DAVarType) bool {
 	return a == b || (a != nil && b != nil && *a == *b)
 }
 
-func (p *Populator) discoverItemProperties(ctx context.Context, itemID opcda.DAItemID, key string, now time.Time) error {
+func (p *Populator) discoverItemProperties(ctx context.Context, itemID opcda.DAItemID, key populationKey, now time.Time) error {
 	discoveryCtx, cancel := context.WithTimeout(ctx, p.limits.RequestTimeout)
 	defer cancel()
 
 	available, err := p.runtime.AvailableItemProperties(discoveryCtx, string(itemID))
 	if err != nil {
-		if adapterErr, ok := opcda.AsAdapterError(err); ok && adapterErr.Code == opcda.CodePropertiesUnsupported {
-			// The source offers no properties. Recording the answer stops the
-			// adapter asking again for every browse of every item.
-			itemType := p.itemCanonicalType(itemID)
-			p.mu.Lock()
-			p.browsed[key] = populationRecord{at: now, itemType: itemType}
-			p.mu.Unlock()
-			return nil
+		adapterErr, ok := opcda.AsAdapterError(err)
+		if !ok || adapterErr.Code != opcda.CodePropertiesUnsupported {
+			return err
 		}
-		return err
+		// Cache the empty property inventory for this item.
+		available = nil
 	}
 	// Annex A.3.1.3 chooses the VariableType partly from the EU Type property's
 	// value, not merely from its presence, so it is read when the source offers
@@ -316,15 +318,18 @@ func (p *Populator) discoverItemProperties(ctx context.Context, itemID opcda.DAI
 	if offersProperty(available, opcda.PropertyScanRate) {
 		wanted = append(wanted, opcda.PropertyScanRate)
 	}
-	euType := opcda.EUTypeNoEnum
+	facts := itemPropertyFacts{euType: opcda.EUTypeNoEnum}
 	if len(wanted) > 0 {
-		euType = p.readItemFacts(ctx, itemID, wanted)
+		facts = p.readItemFacts(ctx, itemID, wanted)
 	}
-	itemType, err := p.space.attachItemProperties(itemID, available, euType, p.limits.MaxNodes)
+	if err := p.checkGeneration(discoveryCtx, key); err != nil {
+		return err
+	}
+	itemType, err := p.space.attachItemProperties(itemID, available, facts, p.limits.MaxNodes, key.generation)
 	if err != nil {
 		// The discovery is not recorded, so the next browse tries again rather
 		// than serving whatever partial answer a truncation would have left.
-		return uacpError(StatusBadTooManyOperations, "%s", err.Error())
+		return err
 	}
 	p.mu.Lock()
 	p.browsed[key] = populationRecord{at: now, itemType: itemType}
@@ -348,16 +353,16 @@ func offersProperty(available []opcda.AvailableProperty, id opcda.PropertyID) bo
 // A source that offers a property but will not answer it is not a failure. The
 // item falls to the type it would have had without it, and carries no sampling
 // interval rather than a made-up one.
-func (p *Populator) readItemFacts(ctx context.Context, itemID opcda.DAItemID, wanted []opcda.PropertyID) opcda.EUType {
+func (p *Populator) readItemFacts(ctx context.Context, itemID opcda.DAItemID, wanted []opcda.PropertyID) itemPropertyFacts {
 	readCtx, cancel := context.WithTimeout(ctx, p.limits.RequestTimeout)
 	defer cancel()
 	values, err := p.runtime.ItemProperties(readCtx, opcda.ItemPropertiesRequest{
 		ItemID: string(itemID), Properties: wanted,
 	})
+	facts := itemPropertyFacts{euType: opcda.EUTypeNoEnum}
 	if err != nil || len(values) != len(wanted) {
-		return opcda.EUTypeNoEnum
+		return facts
 	}
-	euType := opcda.EUTypeNoEnum
 	for index, value := range values {
 		if !value.OK || !value.ValuePresent {
 			continue
@@ -366,19 +371,17 @@ func (p *Populator) readItemFacts(ctx context.Context, itemID opcda.DAItemID, wa
 		case opcda.PropertyEUType:
 			switch typed := value.Value.(type) {
 			case int32:
-				euType = opcda.EUType(typed)
+				facts.euType = opcda.EUType(typed)
 			case int16:
-				euType = opcda.EUType(typed)
+				facts.euType = opcda.EUType(typed)
 			case uint32:
-				euType = opcda.EUType(typed)
+				facts.euType = opcda.EUType(typed)
 			}
 		case opcda.PropertyScanRate:
-			if rate, ok := scanRateMilliseconds(value.Value); ok {
-				p.space.NoteScanRate(itemID, rate)
-			}
+			facts.scanRate, facts.scanRateKnown = scanRateMilliseconds(value.Value)
 		}
 	}
-	return euType
+	return facts
 }
 
 // scanRateMilliseconds accepts the numeric types a source may state a scan rate

@@ -238,6 +238,13 @@ requests, positive fractional timeout bounds, and expiry at the negotiated
 boundary.
 
 OPC UA property discovery refreshes when Read learns a new canonical VARTYPE.
+The Browse cache uses the exact NodeID and DA connection generation. Refreshing
+a parent preserves its unchanged children's discovered descendants, item type,
+and properties in the same connection. New connections supply their own
+property inventory and scan rate before OPC UA uses them for sampling and
+percent deadbands.
+[Browse and property refresh result](validation/compatibility.md#opc-ua-browse-and-property-refresh)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

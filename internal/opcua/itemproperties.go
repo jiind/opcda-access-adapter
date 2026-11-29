@@ -399,21 +399,30 @@ func ItemPropertyForNode(id NodeID) (opcda.DAItemID, itemPropertyBinding, bool) 
 // way a branch is, so a set that does not fit is refused rather than attached in
 // part. A client cannot tell a truncated property list from a complete one.
 func (s *AddressSpace) AttachItemProperties(itemID opcda.DAItemID, available []opcda.AvailableProperty, euType opcda.EUType, maxNodes int) error {
-	_, err := s.attachItemProperties(itemID, available, euType, maxNodes)
+	_, err := s.attachItemProperties(itemID, available, itemPropertyFacts{euType: euType}, maxNodes, 0)
 	return err
 }
 
+type itemPropertyFacts struct {
+	euType        opcda.EUType
+	scanRate      float64
+	scanRateKnown bool
+}
+
 // attachItemProperties reports the canonical type used to choose the mapping.
-func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []opcda.AvailableProperty, euType opcda.EUType, maxNodes int) (*opcda.DAVarType, error) {
+func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []opcda.AvailableProperty, facts itemPropertyFacts, maxNodes int, generation uint64) (*opcda.DAVarType, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := nodeKey(ItemNodeID(itemID))
 	previous, ok := s.nodes[key]
 	if !ok || previous.Class != NodeClassVariable || previous.ItemID != itemID {
-		return nil, fmt.Errorf("no DA item node for %q", itemID)
+		return nil, uacpError(StatusBadNodeIdUnknown, "no DA item node for %q", itemID)
+	}
+	if previous.populationGeneration > generation {
+		return nil, uacpError(StatusBadNotConnected, "the DA connection changed during property discovery")
 	}
 	item := *previous
-	variableType := variableTypeFor(available, euType, &item)
+	variableType := variableTypeFor(available, facts.euType, &item)
 	bindings := variableType.Properties
 
 	others := otherPropertiesFor(available, bindings)
@@ -430,13 +439,17 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 	}
 	// The same rule as ResolveVariable: a non-positive budget attaches nothing.
 	if len(s.nodes)-s.standardNodeCount+needed > max(maxNodes, 0) {
-		return nil, fmt.Errorf("%d property nodes for %q would exceed the %d node limit",
+		return nil, uacpError(StatusBadTooManyOperations, "%d property nodes for %q would exceed the %d node limit",
 			needed, itemID, maxNodes)
 	}
 	// Re-attaching replaces the previous set rather than adding to it, so a
 	// source that stops offering a property stops reporting it.
 	item.References = keepNonPropertyReferences(slices.Clone(item.References))
 	item.DescriptionOffered = itemDescriptionOffered(available)
+	item.MinimumSamplingInterval = facts.scanRate
+	item.MinimumSamplingIntervalKnown = facts.scanRateKnown && facts.scanRate >= 0
+	item.populationGeneration = generation
+	item.propertiesDiscovered = true
 	// Annex A.3.1.3 chooses the type from the properties the source offers, so
 	// the type is set here, where those are known, rather than at item creation
 	// where they are not.
@@ -873,25 +886,4 @@ func (s *AddressSpace) SemanticGeneration(itemID opcda.DAItemID) uint64 {
 		return 0
 	}
 	return item.semanticGeneration
-}
-
-// NoteScanRate records the source's Scan Rate for an item, which A.3.1.3
-// assigns to the MinimumSamplingInterval attribute.
-//
-// It is learned when the property is read, which is the only time the adapter
-// sees it. Until then the attribute is absent rather than zero, because
-// OPC 10000-3 reads zero as "the server samples as fast as possible" -- a claim
-// about the source that nobody made.
-func (s *AddressSpace) NoteScanRate(itemID opcda.DAItemID, milliseconds float64) {
-	if milliseconds < 0 {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	item, ok := s.nodes[nodeKey(ItemNodeID(itemID))]
-	if !ok {
-		return
-	}
-	item.MinimumSamplingInterval = milliseconds
-	item.MinimumSamplingIntervalKnown = true
 }

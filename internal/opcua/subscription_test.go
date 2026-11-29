@@ -2045,10 +2045,10 @@ func TestSemanticsChangedSurvivesCoalescing(t *testing.T) {
 // the DA group as though it did would apply a percentage of nothing.
 func TestAPercentDeadbandNeedsAnEURange(t *testing.T) {
 	runtime := &subscribingRuntime{}
-	service, _ := testSubscriptionService(t, runtime)
+	service, space := testSubscriptionService(t, runtime)
 	id := createSubscription(t, service)
 
-	response, err := service.CreateMonitoredItems(context.Background(), testSession, CreateMonitoredItemsRequest{
+	request := CreateMonitoredItemsRequest{
 		Header:             RequestHeader{AdditionalHeader: NullExtensionObject()},
 		SubscriptionID:     id,
 		TimestampsToReturn: TimestampsBoth,
@@ -2060,7 +2060,8 @@ func TestAPercentDeadbandNeedsAnEURange(t *testing.T) {
 				Filter: dataChangeFilter(t, DataChangeTriggerStatusValue, DeadbandPercent, 5),
 			},
 		}},
-	}, channelEpoch)
+	}
+	response, err := service.CreateMonitoredItems(context.Background(), testSession, request, channelEpoch)
 	if err != nil {
 		t.Fatalf("CreateMonitoredItems: %v", err)
 	}
@@ -2073,6 +2074,15 @@ func TestAPercentDeadbandNeedsAnEURange(t *testing.T) {
 	}
 	if len(runtime.subscribeRequests()) != 0 {
 		t.Fatal("a refused deadband still reached the source")
+	}
+	analog := []opcda.AvailableProperty{{ID: opcda.PropertyLowEU}, {ID: opcda.PropertyHighEU}}
+	if err := space.AttachItemProperties("Test/Int32", analog, opcda.EUTypeNoEnum, testNodeBudget); err != nil {
+		t.Fatal(err)
+	}
+	runtime.connectionGeneration++
+	response, err = service.CreateMonitoredItems(context.Background(), testSession, request, channelEpoch)
+	if err != nil || len(response.Results) != 1 || response.Results[0].StatusCode != StatusBadDeadbandFilterInvalid || len(runtime.subscribeRequests()) != 0 {
+		t.Fatal("the previous DA connection's EURange authorized a deadband")
 	}
 
 	// A filter asking for no deadband is fine on any item: there is no
@@ -2292,7 +2302,11 @@ func TestRevisedSamplingIntervalRespectsTheScanRate(t *testing.T) {
 	runtime := &subscribingRuntime{revisedRate: 100 * time.Millisecond}
 	service, space := testSubscriptionService(t, runtime)
 	// The source says this item is only scanned every two seconds.
-	space.NoteScanRate(*itemID("Test/Int32"), 2000)
+	if _, err := space.attachItemProperties("Test/Int32", nil, itemPropertyFacts{
+		scanRate: 2000, scanRateKnown: true,
+	}, testNodeBudget, 0); err != nil {
+		t.Fatal(err)
+	}
 	id := createSubscription(t, service)
 
 	// Neither a fast request nor the group's own faster rate may lower it.
@@ -2312,6 +2326,12 @@ func TestRevisedSamplingIntervalRespectsTheScanRate(t *testing.T) {
 	result := monitorAt(t, service, id, ItemNodeID("Test/Int32"), 1, 9000)
 	if result.RevisedSamplingInterval != 9000 {
 		t.Fatalf("revised = %v, want the slower requested interval", result.RevisedSamplingInterval)
+	}
+	runtime.latest().invalidate()
+	runtime.connectionGeneration++
+	result = monitorAt(t, service, createSubscription(t, service), ItemNodeID("Test/Int32"), 1, 50)
+	if result.StatusCode != StatusGood || result.RevisedSamplingInterval != 100 {
+		t.Fatalf("new connection revised the interval to %v, want its 100ms group rate", result.RevisedSamplingInterval)
 	}
 }
 

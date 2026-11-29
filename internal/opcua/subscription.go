@@ -1342,7 +1342,7 @@ func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription,
 	// "the specified PercentDeadband is not between 0.0 and 100.0 **or a
 	// PercentDeadband is not supported, since an EURange is not configured**".
 	// The second half is this case, so it is not a generic unsupported filter.
-	if deadband > 0 && node.TypeDefinition.Numeric != NodeIDAnalogItemType {
+	if deadband > 0 && (node.TypeDefinition.Numeric != NodeIDAnalogItemType || !node.hasCurrentProperties(connectionGeneration)) {
 		return failed(StatusBadDeadbandFilterInvalid), nil
 	}
 	if _, duplicate := subscription.byHandle[create.RequestedParameters.ClientHandle]; duplicate {
@@ -1353,7 +1353,7 @@ func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription,
 
 	subscription.deadband = deadband
 	subscription.nextItemID++
-	sampling := requestedSamplingInterval(subscription, node, create.RequestedParameters.SamplingInterval)
+	sampling := requestedSamplingInterval(subscription, node, create.RequestedParameters.SamplingInterval, connectionGeneration)
 	// A monitored item starts level with the address space. A change that
 	// happened before it existed is not one it needs telling about.
 	item := &monitoredItem{
@@ -1398,7 +1398,7 @@ func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription,
 // Scan Rate, so it is the source's own statement about how often the item can
 // change -- promising anything faster would be promising something the source
 // has already said it will not do.
-func requestedSamplingInterval(subscription *uaSubscription, node *Node, requested float64) float64 {
+func requestedSamplingInterval(subscription *uaSubscription, node *Node, requested float64, connectionGeneration uint64) float64 {
 	interval := requested
 	switch {
 	case requested < 0:
@@ -1406,7 +1406,7 @@ func requestedSamplingInterval(subscription *uaSubscription, node *Node, request
 	case requested == 0:
 		interval = 0
 	}
-	if node.MinimumSamplingIntervalKnown && node.MinimumSamplingInterval > interval {
+	if node.MinimumSamplingIntervalKnown && node.MinimumSamplingInterval > interval && node.hasCurrentProperties(connectionGeneration) {
 		interval = node.MinimumSamplingInterval
 	}
 	return interval

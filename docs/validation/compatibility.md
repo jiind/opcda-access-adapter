@@ -23,6 +23,7 @@
 | Two OPC UA MonitoredItems for the same DA ItemID | [Shared ItemID result](#opc-ua-subscription-result) |
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
 | OPC UA Browse refresh and item access rights | [Browse refresh result](#opc-ua-browse-refresh-and-item-access-rights) |
+| OPC UA nested Browse and property refresh | [Browse and property result](#opc-ua-browse-and-property-refresh) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -830,6 +831,21 @@ populated eight distinct root branches. The second Browse previously returned
 `Bad_TooManyOperations`. With the fix it returned `Good` with the same NodeIDs
 in each run. The Go tests also verify that two concurrent branches share the
 remaining node budget and that a refused branch retains its previous contents.
+
+### OPC UA Browse and property refresh
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64 exercised
+a scripted DA source with a one-second refresh interval. The harness offered
+`EURange` and Scan Rate for a Float item. Three before-and-after comparisons
+confirmed that the corrected parent Browse reported `AnalogItemType` after
+discovery and kept the child branch's items through a root refresh. The
+item's `EURange` and `MinimumSamplingInterval` remained visible through its own
+parent's refresh. The procedures recorded statuses and metadata only.
+
+Go regressions also cover independent branch and property cache keys, a
+replacement branch ItemID, and discarding results when the DA connection
+changes. A new connection uses its own property inventory for scan rate and
+percent deadband decisions.
 
 ### OPC UA subscription result
 

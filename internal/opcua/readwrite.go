@@ -810,7 +810,7 @@ func (s *DataAccessService) readAttribute(ctx context.Context, node *Node, attri
 		// A.3.1.3 assigns the DA Scan Rate to this attribute. An item whose
 		// Scan Rate the source has not stated has no interval to report, and
 		// zero would claim the server samples as fast as possible.
-		if node.Class != NodeClassVariable || !node.MinimumSamplingIntervalKnown {
+		if node.Class != NodeClassVariable || !node.MinimumSamplingIntervalKnown || !node.hasCurrentProperties(connectionGeneration) {
 			return failedDataValue(StatusBadAttributeIDInvalid)
 		}
 		variant = Variant{Type: BuiltInDouble, Value: node.MinimumSamplingInterval}

@@ -1485,6 +1485,10 @@ shutdown began. After the native STA loop exited, 386 retained three queued
 commands and amd64 retained four.
 [Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46273258386)
 
+The corrected revision passed the Windows regressions and the full OPC
+Foundation DA 2.05a fixture on 386 and amd64.
+[Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46273463861) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46273463816)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

@@ -186,6 +186,7 @@ type Node struct {
 	// AddItems, not in Browse, so a browsed item usually arrives without them.
 	AccessLevel       byte
 	AccessRightsKnown bool
+	accessGeneration  uint64
 	// DataTypeKnown records whether the canonical DA type has a concrete UA
 	// mapping. The source typically supplies the type in an AddItems result.
 	DataTypeKnown bool
@@ -704,6 +705,10 @@ func (s *AddressSpace) ResolveVariable(id NodeID, maxNodes int) (*Node, bool) {
 // path names. It replaces whatever that node previously referenced, so a
 // re-browse reflects the source rather than accumulating stale nodes.
 func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry) error {
+	return s.populateBranch(path, entries, 0)
+}
+
+func (s *AddressSpace) populateBranch(path []string, entries []opcda.BrowseEntry, connectionGeneration uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -733,7 +738,7 @@ func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry
 	parent.References = retained
 
 	for _, entry := range entries {
-		child, err := s.nodeForEntry(path, entry)
+		child, err := s.nodeForEntry(path, entry, connectionGeneration)
 		if err != nil {
 			return err
 		}
@@ -757,7 +762,7 @@ func (s *AddressSpace) PopulateBranch(path []string, entries []opcda.BrowseEntry
 	return nil
 }
 
-func (s *AddressSpace) nodeForEntry(path []string, entry opcda.BrowseEntry) (*Node, error) {
+func (s *AddressSpace) nodeForEntry(path []string, entry opcda.BrowseEntry, connectionGeneration uint64) (*Node, error) {
 	if entry.Name == "" {
 		return nil, fmt.Errorf("a browse entry carried no name")
 	}
@@ -793,17 +798,23 @@ func (s *AddressSpace) nodeForEntry(path []string, entry opcda.BrowseEntry) (*No
 			// base type rather than guessed at.
 			DataType: NumericNodeID(0, NodeIDBaseDataType),
 		}
+		previous := s.nodes[nodeKey(node.ID)]
 		canonicalType := entry.CanonicalType
-		if canonicalType == nil {
+		if canonicalType == nil && previous != nil {
 			// A fresh Browse normally omits the type that AddItems supplied.
-			if previous := s.nodes[nodeKey(node.ID)]; previous != nil {
-				canonicalType = previous.canonicalType
-			}
+			canonicalType = previous.canonicalType
 		}
 		if canonicalType != nil {
 			applyDAVariableType(node, *canonicalType)
 		}
 		node.AccessLevel, node.AccessRightsKnown = accessLevelFor(entry.AccessRights)
+		node.accessGeneration = connectionGeneration
+		if previous != nil && previous.AccessRightsKnown &&
+			(entry.AccessRights == nil || previous.accessGeneration > connectionGeneration) {
+			node.AccessLevel = previous.AccessLevel
+			node.AccessRightsKnown = true
+			node.accessGeneration = previous.accessGeneration
+		}
 		return node, nil
 	default:
 		return nil, fmt.Errorf("browse entry kind %q is not known", entry.Kind)
@@ -834,6 +845,20 @@ func accessLevelFor(rights *opcda.DAAccessRights) (byte, bool) {
 	return level, true
 }
 
+// accessLevelAtGeneration uses DA item rights only for the connection that
+// reported them. Standard nodes and property nodes have their own access level.
+func (node *Node) accessLevelAtGeneration(connectionGeneration uint64) (byte, bool) {
+	if _, isDAItem := ItemIDForNode(node.ID); isDAItem && node.accessGeneration != connectionGeneration {
+		return accessLevelFor(nil)
+	}
+	return node.AccessLevel, node.AccessRightsKnown
+}
+
+func (node *Node) deniesAccess(access byte, connectionGeneration uint64) bool {
+	level, known := node.accessLevelAtGeneration(connectionGeneration)
+	return known && level&access == 0
+}
+
 // LearnFromRead records what a Read result taught about a variable.
 //
 // OPC DA reports an item's canonical type and access rights in the AddItems
@@ -841,18 +866,18 @@ func accessLevelFor(rights *opcda.DAAccessRights) (byte, bool) {
 // neither. A Read goes through AddItems, so its result is the source telling us
 // — and recording it makes the node's attributes accurate for every client that
 // comes after, rather than leaving them permanently unknown.
-func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights) {
+func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64) {
 	if canonicalType == nil && rights == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	node, ok := s.nodes[nodeKey(id)]
-	if !ok || node.Class != NodeClassVariable {
+	if !ok || node.Class != NodeClassVariable || connectionGeneration < node.accessGeneration {
 		return
 	}
 	learnType := canonicalType != nil && (node.canonicalType == nil || *node.canonicalType != *canonicalType)
-	learnRights := rights != nil && !node.AccessRightsKnown
+	learnRights := rights != nil && (!node.AccessRightsKnown || connectionGeneration > node.accessGeneration)
 	if !learnType && !learnRights {
 		return
 	}
@@ -864,6 +889,7 @@ func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, 
 	}
 	if learnRights {
 		enriched.AccessLevel, enriched.AccessRightsKnown = accessLevelFor(rights)
+		enriched.accessGeneration = connectionGeneration
 	}
 	s.nodes[nodeKey(id)] = &enriched
 }

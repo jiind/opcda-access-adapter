@@ -153,6 +153,7 @@ func (p *Populator) browse(ctx context.Context, path []string, key string, now t
 	browseCtx, cancel := context.WithTimeout(ctx, p.limits.RequestTimeout)
 	defer cancel()
 
+	connectionGeneration := p.runtime.Status(browseCtx).ConnectionGeneration
 	result, err := p.runtime.Browse(browseCtx, opcda.BrowseRequest{
 		Path: path, Filter: opcda.BrowseFilterAll,
 	})
@@ -165,7 +166,7 @@ func (p *Populator) browse(ctx context.Context, path []string, key string, now t
 		return uacpError(StatusBadTooManyOperations,
 			"the address space would exceed its %d node limit", p.limits.MaxNodes)
 	}
-	if err := p.space.PopulateBranch(path, result.Entries); err != nil {
+	if err := p.space.populateBranch(path, result.Entries, connectionGeneration); err != nil {
 		return uacpError(StatusBadInternalError, "%s", err.Error())
 	}
 

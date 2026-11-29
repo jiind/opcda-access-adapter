@@ -97,6 +97,9 @@ OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse
 and refreshes it when a later Read or notification reports a change.
+OPC UA keeps DA item access rights across Browse refreshes in the same
+connection generation. After reconnect, Read, Write, and explicit monitor
+creation use rights from the new connection as the source reports them.
 
 The asyncua interoperability suite checks that a negative Read `maxAge`
 returns `Bad_MaxAgeInvalid`. At zero and the signed 32-bit maximum, it checks

@@ -445,7 +445,7 @@ func TestPropertyBrowseRefreshesAfterLearningCanonicalType(t *testing.T) {
 		{varType(opcda.VTR4), NodeIDAnalogItemType, 2},
 		{varType(opcda.VTBSTR), NodeIDDataItemType, 3},
 	} {
-		space.LearnFromRead(nodeID, testCase.canonical, nil)
+		space.LearnFromRead(nodeID, testCase.canonical, nil, 0)
 		if err := populator.EnsureItemProperties(ctx, item, channelEpoch); err != nil {
 			t.Fatal(err)
 		}

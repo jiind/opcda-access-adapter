@@ -566,3 +566,8 @@ all.
 the source. The application calls it after a reconnect, because a new connection
 generation may expose a different address space.
 
+DA item rights learned from registration apply within that connection generation.
+A Browse refresh retains those rights when it supplies no replacement. After a
+reconnect, Read, Write, and explicit monitor creation consult the current DA
+connection for rights it has yet to report.
+

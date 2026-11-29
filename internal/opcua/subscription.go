@@ -1141,10 +1141,11 @@ func (s *SubscriptionService) createMonitoredItems(ctx context.Context, sessionT
 	}
 	s.releaseInvalidatedDASubscription(ctx, subscription, now)
 
+	connectionGeneration := s.runtime.Status(ctx).ConnectionGeneration
 	results := make([]MonitoredItemCreateResult, len(request.ItemsToCreate))
 	created := make([]*monitoredItem, len(request.ItemsToCreate))
 	for index, create := range request.ItemsToCreate {
-		result, item := s.prepareMonitoredItem(subscription, create, request.TimestampsToReturn)
+		result, item := s.prepareMonitoredItem(subscription, create, request.TimestampsToReturn, connectionGeneration)
 		results[index] = result
 		created[index] = item
 		if item != nil {
@@ -1276,7 +1277,7 @@ func (s *SubscriptionService) monitoredItemsResponse(request CreateMonitoredItem
 
 // prepareMonitoredItem validates one request. It returns the result the client
 // will see and, when the item is acceptable, the item itself.
-func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription, create MonitoredItemCreateRequest, timestamps TimestampsToReturn) (MonitoredItemCreateResult, *monitoredItem) {
+func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription, create MonitoredItemCreateRequest, timestamps TimestampsToReturn, connectionGeneration uint64) (MonitoredItemCreateResult, *monitoredItem) {
 	failed := func(status StatusCode) MonitoredItemCreateResult {
 		return MonitoredItemCreateResult{StatusCode: status, FilterResult: NullExtensionObject()}
 	}
@@ -1330,7 +1331,7 @@ func (s *SubscriptionService) prepareMonitoredItem(subscription *uaSubscription,
 	// re-creating the item to find out whether it ever became readable; a
 	// client holding a created item watches its status instead, which is the
 	// mechanism UA already gives it.
-	notReadable := node.AccessRightsKnown && node.AccessLevel&AccessLevelCurrentRead == 0
+	notReadable := node.deniesAccess(AccessLevelCurrentRead, connectionGeneration)
 	// Clause 7.2: a percent deadband "is defined as the percentage of the
 	// EURange. That is, it applies only to AnalogItems with an EURange
 	// Property". An item without one has no range to take a percentage of, so
@@ -1883,6 +1884,7 @@ func (s *SubscriptionService) collect(ctx context.Context, subscription *uaSubsc
 		return
 	}
 
+	connectionGeneration := subscription.da.Info().ConnectionGeneration
 	for _, value := range values {
 		// One DA callback sample feeds every reporting monitor of this ItemID.
 		for _, item := range subscription.items {
@@ -1891,7 +1893,7 @@ func (s *SubscriptionService) collect(ctx context.Context, subscription *uaSubsc
 			}
 			// A notification carries the same DA metadata an AddItems result does,
 			// so it teaches the address space what Browse could not.
-			s.space.LearnFromRead(item.nodeID, value.CanonicalType, value.AccessRights)
+			s.space.LearnFromRead(item.nodeID, value.CanonicalType, value.AccessRights, connectionGeneration)
 			notification := dataValueForSubscription(value, item.timestamps, now)
 			// Preserve the bit when this sample replaces one the client has not received.
 			generation := s.space.SemanticGeneration(item.itemID)

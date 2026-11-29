@@ -394,6 +394,7 @@ func (s *DataAccessService) Read(ctx context.Context, request ReadRequest, now t
 			int32(request.TimestampsToReturn))
 	}
 
+	connectionGeneration := s.runtime.Status(ctx).ConnectionGeneration
 	results := make([]DataValue, len(request.NodesToRead))
 	// Value reads go to the source in one batch, preserving the DA core's
 	// per-item semantics; other attributes are answered from the address space.
@@ -443,7 +444,7 @@ func (s *DataAccessService) Read(ctx context.Context, request ReadRequest, now t
 			continue
 		}
 		if target.AttributeID != AttributeValue {
-			results[index] = s.readAttribute(ctx, node, target.AttributeID, now, request.TimestampsToReturn)
+			results[index] = s.readAttribute(ctx, node, target.AttributeID, now, request.TimestampsToReturn, connectionGeneration)
 			continue
 		}
 		if node.IsLocalVariable() {
@@ -462,7 +463,7 @@ func (s *DataAccessService) Read(ctx context.Context, request ReadRequest, now t
 		// A right the source actually reported is enforced here; an unknown one
 		// is left to the source, which answers OPC_E_BADRIGHTS if it does not
 		// permit the read.
-		if node.AccessRightsKnown && node.AccessLevel&AccessLevelCurrentRead == 0 {
+		if node.deniesAccess(AccessLevelCurrentRead, connectionGeneration) {
 			results[index] = failedDataValue(StatusBadNotReadable)
 			continue
 		}
@@ -472,7 +473,7 @@ func (s *DataAccessService) Read(ctx context.Context, request ReadRequest, now t
 	}
 
 	if len(itemIDs) > 0 {
-		s.readFromSource(ctx, itemIDs, positions, readNodes, results, request.TimestampsToReturn, now)
+		s.readFromSource(ctx, itemIDs, positions, readNodes, results, request.TimestampsToReturn, now, connectionGeneration)
 	}
 	for _, target := range propertyTargets {
 		results[target.index] = s.readItemProperty(ctx, target.itemID, target.binding, request.TimestampsToReturn, now)
@@ -507,7 +508,7 @@ func failedDataValue(status StatusCode) DataValue {
 // readFromSource performs one device Read and maps each result. A method-level
 // source failure gives every requested node the same status rather than
 // pretending some succeeded.
-func (s *DataAccessService) readFromSource(ctx context.Context, itemIDs []opcda.DAItemID, positions []int, nodes map[int]NodeID, results []DataValue, timestamps TimestampsToReturn, now time.Time) {
+func (s *DataAccessService) readFromSource(ctx context.Context, itemIDs []opcda.DAItemID, positions []int, nodes map[int]NodeID, results []DataValue, timestamps TimestampsToReturn, now time.Time, connectionGeneration uint64) {
 	readCtx, cancel := context.WithTimeout(ctx, s.limits.RequestTimeout)
 	defer cancel()
 
@@ -533,7 +534,7 @@ func (s *DataAccessService) readFromSource(ctx context.Context, itemIDs []opcda.
 		// The source has just told us the item's canonical type and access
 		// rights, which a Browse never reports. Recording them makes the node
 		// accurate for every client that follows.
-		s.space.LearnFromRead(nodes[index], result.CanonicalType, result.AccessRights)
+		s.space.LearnFromRead(nodes[index], result.CanonicalType, result.AccessRights, connectionGeneration)
 	}
 }
 
@@ -728,7 +729,7 @@ func (s *DataAccessService) readItemProperty(ctx context.Context, itemID opcda.D
 	return value
 }
 
-func (s *DataAccessService) readAttribute(ctx context.Context, node *Node, attributeID uint32, now time.Time, timestamps TimestampsToReturn) DataValue {
+func (s *DataAccessService) readAttribute(ctx context.Context, node *Node, attributeID uint32, now time.Time, timestamps TimestampsToReturn, connectionGeneration uint64) DataValue {
 	var variant Variant
 	switch attributeID {
 	case AttributeNodeID:
@@ -779,7 +780,8 @@ func (s *DataAccessService) readAttribute(ctx context.Context, node *Node, attri
 		// That is also why no operation here answers Bad_UserAccessDenied. A
 		// refusal is always the item's own rights, which is Bad_NotReadable or
 		// Bad_NotWritable, never this user's.
-		variant = Variant{Type: BuiltInByte, Value: node.AccessLevel}
+		level, _ := node.accessLevelAtGeneration(connectionGeneration)
+		variant = Variant{Type: BuiltInByte, Value: level}
 	case AttributeDescription:
 		// Table A.1 maps Item Description onto this attribute. The node knows
 		// only that the source offers it; the text is read now, so a
@@ -841,6 +843,7 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 			len(request.NodesToWrite), s.limits.MaxNodesPerWrite)
 	}
 
+	connectionGeneration := s.runtime.Status(ctx).ConnectionGeneration
 	results := make([]StatusCode, len(request.NodesToWrite))
 	items := make([]opcda.WriteItem, 0, len(request.NodesToWrite))
 	positions := make([]int, 0, len(request.NodesToWrite))
@@ -886,7 +889,7 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 			results[index] = StatusBadAttributeIDInvalid
 			continue
 		}
-		if node.AccessRightsKnown && node.AccessLevel&AccessLevelCurrentWrite == 0 {
+		if node.deniesAccess(AccessLevelCurrentWrite, connectionGeneration) {
 			results[index] = StatusBadNotWritable
 			continue
 		}

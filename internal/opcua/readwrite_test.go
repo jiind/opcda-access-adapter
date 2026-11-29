@@ -13,11 +13,12 @@ import (
 // stubRuntime stands in for the DA runtime so the mapping can be exercised
 // without a DA server.
 type stubRuntime struct {
-	available      map[string][]opcda.AvailableProperty
-	propertyValues map[opcda.PropertyID]opcda.ItemPropertyValue
-	propertyErr    error
-	availableCalls int
-	propertyCalls  int
+	available            map[string][]opcda.AvailableProperty
+	propertyValues       map[opcda.PropertyID]opcda.ItemPropertyValue
+	propertyErr          error
+	availableCalls       int
+	propertyCalls        int
+	connectionGeneration uint64
 
 	readRequest  opcda.ReadRequest
 	readCalls    int
@@ -29,7 +30,9 @@ type stubRuntime struct {
 	writeErr     error
 }
 
-func (r *stubRuntime) Status(context.Context) opcda.RuntimeStatus { return opcda.RuntimeStatus{} }
+func (r *stubRuntime) Status(context.Context) opcda.RuntimeStatus {
+	return opcda.RuntimeStatus{ConnectionGeneration: r.connectionGeneration}
+}
 func (r *stubRuntime) Browse(context.Context, opcda.BrowseRequest) (opcda.BrowseResult, error) {
 	return opcda.BrowseResult{}, nil
 }
@@ -921,6 +924,90 @@ func TestReadTeachesTheAddressSpace(t *testing.T) {
 	}
 }
 
+func TestAccessRightsSurviveBrowseAndRefreshAfterReconnect(t *testing.T) {
+	item := opcda.DAItemID("Fixture/Rights")
+	readOnly := opcda.DAAccessRights{Raw: 1, Read: true}
+	writeOnly := opcda.DAAccessRights{Raw: 2, Write: true}
+	canonical := opcda.VTI4
+	goodRead := opcda.ReadResult{
+		ItemID: item, HRESULT: opcda.SOK, HRESULTPresent: true,
+		CanonicalType: &canonical, AccessRights: &readOnly,
+		Value: &opcda.DAValue{ItemID: item, VarType: canonical, Value: int32(1), QualityRaw: QualityGood},
+	}
+	runtime := &stubRuntime{
+		connectionGeneration: 1,
+		readResults:          []opcda.ReadResult{goodRead},
+		writeResults:         []opcda.WriteResult{{ItemID: item, HRESULT: opcda.SOK, HRESULTPresent: true}},
+	}
+	service, space := testDataService(t, runtime)
+	entries := []opcda.BrowseEntry{{Kind: opcda.BrowseEntryItem, Name: "Rights", ItemID: &item}}
+	ctx := context.Background()
+	now := time.Now().UTC()
+	node := ItemNodeID(item)
+	read := func(want StatusCode) {
+		t.Helper()
+		result, err := service.Read(ctx, readRequestFor(readValue(node)), now)
+		if err != nil || len(result.Results) != 1 {
+			t.Fatalf("generation %d: Read returned %d results, error %v",
+				runtime.connectionGeneration, len(result.Results), err)
+		}
+		if got := result.Results[0].Status; got != want {
+			t.Fatalf("generation %d: Read status %s, want %s",
+				runtime.connectionGeneration, got.Hex(), want.Hex())
+		}
+	}
+	assertAccess := func(want byte) {
+		t.Helper()
+		result, err := service.Read(ctx, readRequestFor(
+			ReadValueID{NodeID: node, AttributeID: AttributeAccessLevel},
+			ReadValueID{NodeID: node, AttributeID: AttributeUserAccessLevel},
+		), now)
+		if err != nil || len(result.Results) != 2 {
+			t.Fatalf("reading access attributes: %v", err)
+		}
+		for _, attribute := range result.Results {
+			if attribute.Status != StatusGood || attribute.Value.Value != want {
+				t.Fatalf("generation %d: access flags %v, want %d",
+					runtime.connectionGeneration, attribute.Value.Value, want)
+			}
+		}
+	}
+	write := func(want StatusCode, calls int) {
+		t.Helper()
+		result, err := service.Write(ctx, WriteRequest{NodesToWrite: []WriteValue{{
+			NodeID: node, AttributeID: AttributeValue,
+			Value: DataValue{Value: Variant{Type: BuiltInInt32, Value: int32(2)}},
+		}}}, now)
+		if err != nil || len(result.Results) != 1 || result.Results[0] != want || runtime.writeCalls != calls {
+			t.Fatalf("generation %d: Write results %v, want %s, source calls %d, want %d, error %v",
+				runtime.connectionGeneration, result.Results, want.Hex(), runtime.writeCalls, calls, err)
+		}
+	}
+	if err := space.populateBranch(nil, entries, runtime.connectionGeneration); err != nil {
+		t.Fatal(err)
+	}
+	read(StatusGood)
+	if err := space.populateBranch(nil, entries, runtime.connectionGeneration); err != nil {
+		t.Fatal(err)
+	}
+	assertAccess(AccessLevelCurrentRead)
+	write(StatusBadNotWritable, 0)
+
+	runtime.connectionGeneration++
+	runtime.readResults = []opcda.ReadResult{{
+		ItemID: item, HRESULT: OPCEBadRights, HRESULTPresent: true, AccessRights: &writeOnly,
+	}}
+	write(StatusGood, 1)
+	read(StatusBadNotReadable)
+	assertAccess(AccessLevelCurrentWrite)
+
+	runtime.connectionGeneration++
+	runtime.readResults = []opcda.ReadResult{goodRead}
+	read(StatusGood)
+	space.LearnFromRead(node, nil, &writeOnly, runtime.connectionGeneration-1)
+	assertAccess(AccessLevelCurrentRead)
+}
+
 // A browsed item whose canonical type is unknown is still writable: the client's
 // Variant decides the VARTYPE and the source is the authority.
 func TestWriteAsksTheSourceWhenTheTypeIsUnknown(t *testing.T) {
@@ -962,7 +1049,7 @@ func TestWriteAsksTheSourceWhenTheTypeIsUnknown(t *testing.T) {
 
 	// Once the type is known it is enforced locally again.
 	canonical := opcda.VTR4
-	space.LearnFromRead(ItemNodeID("Test/Float"), &canonical, nil)
+	space.LearnFromRead(ItemNodeID("Test/Float"), &canonical, nil, 0)
 	response, err = service.Write(context.Background(), WriteRequest{
 		Header: RequestHeader{AdditionalHeader: NullExtensionObject()},
 		NodesToWrite: []WriteValue{{

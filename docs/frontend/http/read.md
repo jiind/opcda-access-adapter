@@ -28,6 +28,10 @@ its presence, raw/decoded access rights, and decimal/hex HRESULT. A zero
 `FILETIME` is represented as timestamp-absent; adapter time is never
 substituted.
 
+An item with a failed source HRESULT keeps that HRESULT and any canonical type
+and access rights from registration. Its actual VARTYPE, value, Quality, and
+source timestamp are absent.
+
 ## Read value representation
 
 | VARTYPE | v0 HTTP representation |

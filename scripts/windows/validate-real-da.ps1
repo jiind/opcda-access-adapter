@@ -1876,8 +1876,8 @@ try {
         Write-Host 'HTTP_ITEM_PROPERTIES_PASS offered=none valuesLogged=false'
     }
 
-    $partial = Read-Items @('Test/Int32', '__opcda_adapter_invalid_item__')
-    Assert-True ($partial.results.Count -eq 2) 'partial Read result count changed'
+    $partial = Read-Items @('Test/Int32', '__opcda_adapter_invalid_item__', 'ValidationAccess/WriteOnly')
+    Assert-True ($partial.results.Count -eq 3) 'partial Read result count changed'
     $known = $partial.results[0]
     $unknown = $partial.results[1]
     Assert-True ($known.itemId -ceq 'Test/Int32' -and [bool]$known.ok) 'known Read item failed or moved'
@@ -1890,6 +1890,14 @@ try {
     Assert-True ([int]$known.hresult.value -eq 0 -and $known.hresult.hex -eq '0x00000000') 'successful item HRESULT was not preserved'
     Assert-True ($unknown.itemId -ceq '__opcda_adapter_invalid_item__' -and -not [bool]$unknown.ok) 'invalid ItemID result failed ordering or success semantics'
     Assert-True ([int]$unknown.hresult.value -lt 0 -and $unknown.hresult.hex -eq '0xC0040007') 'invalid ItemID HRESULT was not OPC_E_UNKNOWNITEMID'
+    $deniedRead = $partial.results[2]
+    Assert-True ($deniedRead.itemId -ceq 'ValidationAccess/WriteOnly' -and -not [bool]$deniedRead.ok -and
+        $deniedRead.hresult.hex -eq '0xC0040006' -and $deniedRead.canonicalDataType.name -eq 'VT_I4' -and
+        [int]$deniedRead.accessRights.raw -eq 2) 'Read denial lost the registered item metadata or HRESULT'
+    Assert-True (-not (Test-JSONProperty $deniedRead 'dataType') -and -not (Test-JSONProperty $deniedRead 'value') -and
+        -not (Test-JSONProperty $deniedRead 'quality') -and -not [bool]$deniedRead.timestampPresent -and
+        $null -eq $deniedRead.timestamp) 'failed Read exposed undefined sample metadata'
+    Write-Host 'HTTP_DA_READ_FAILURE_PASS hresult=0xC0040006 actualTypeAbsent=true canonicalTypePresent=true valuesLogged=false'
 
     Stop-Adapter $adapter
     $adapter = $null

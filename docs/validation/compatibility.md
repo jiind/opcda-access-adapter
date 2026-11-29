@@ -58,8 +58,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #304 head `8c3a34aeea903b80fe7116fc78452bc272b0892f`, checked out as PR merge `4e957d2`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, gRPC stream close and DA group release, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46230413465/job/141244743094), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46230413465/job/141244743227) |
-| PR #304 and main CI | PR head above and main `ea5a6e2074322e2040835c1a05c101fd67f9443d`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed for each revision, including the saturated command queue group release regression and the independent OPC UA client suites. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46230413510), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46230785153) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #305 head `3285456673b7464b0fd0420c7bff18b7cc8168e6`, checked out as PR merge `be6ee68`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, BrowseName and reference uniqueness checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46231434317/job/141247905141), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46231434317/job/141247904928) |
+| PR #305 and main CI | PR head above and main `d63ff3427a1136069cda3b20da95112398f643ed`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed for each revision, including direct Read slot reclamation on Windows and the independent OPC UA client suites. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46231434284), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46231798433) |
 
 ### Graybox on the Windows laptop
 
@@ -1229,6 +1229,28 @@ value was absent. Deleting one invalidated monitor left the next two Publish
 responses as keep-alives. Explicit creation recovered delivery to the surviving
 and newly created monitors. The probe deleted the subscription and logged no
 process values. [Fixture run](https://github.com/jiind/opcda-access-adapter/actions/runs/46164214016)
+
+### Failed DA Read sample metadata
+
+The staged OPC Foundation server includes a write-only Int32 item. A mixed
+Device Read requests a readable Int32, an unknown ItemID, and the write-only
+item in that order. The write-only item registers with canonical `VT_I4`
+and access rights `2`, then Read answers `OPC_E_BADRIGHTS` (`0xC0040006`).
+
+On 2026-11-29 KST, PR #306's test-only head
+`2ebda7baa41ed6c3b3df3a018b01338bec342d48` reproduced the earlier behavior
+on the 386 and amd64 fixture jobs. The gRPC result carried the failed
+sample's `VT_EMPTY` placeholder as its actual type. The Windows callback
+regression reproduced the same problem on both architectures.
+[Fixture reproduction](https://github.com/jiind/opcda-access-adapter/actions/runs/46232528488)
+· [Callback reproduction](https://github.com/jiind/opcda-access-adapter/actions/runs/46232528477)
+
+The regression checks HRESULT, canonical type, access rights, and the
+absence of an actual type, value, Quality, and source timestamp in HTTP,
+gRPC, and MCP. OPC UA checks `Bad_NotReadable` with an absent value and
+source timestamp. A Windows callback test also checks that a successful
+`VT_EMPTY` item keeps its type.
+[OPC DA 2.05a §4.5.5.1 and §4.6.1.1](https://scadahacker.com/library/Documents/ICS_Protocols/OPCF%20-%20OPC-DA%20Data%20Access%20Custom%20Interface%202.05A%20Specification.pdf)
 
 ### DA error code result
 

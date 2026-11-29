@@ -377,9 +377,17 @@ def scenario(executable, clsid, real_da, write_enabled, reconnect_signals=None, 
             assert any(entry["name"] == "Test" for entry in root["entries"]), "fixture branch missing"
             nested = client.tool("da_browse", {"path": ["Test"]})
             assert {"Test/Int32", "Test/Float", "Test/String"}.issubset({entry["itemId"] for entry in nested["entries"]}), "fixture ItemIDs changed"
-            read = client.tool("da_read", {"items": [{"itemId": "Test/Int32"}, {"itemId": "__opcda_adapter_invalid_item__"}]})["results"]
+            ids = ("Test/Int32", "__opcda_adapter_invalid_item__", "ValidationAccess/WriteOnly")
+            read = client.tool("da_read", {"items": [{"itemId": item_id} for item_id in ids]})["results"]
+            assert [item["itemId"] for item in read] == list(ids), "partial Read order changed"
             assert read[0]["ok"] and read[0]["dataType"]["name"] == "VT_I4" and read[0]["quality"] == 192 and read[0]["timestampPresent"], "DA metadata changed"
             assert not read[1]["ok"] and read[1]["hresult"]["hex"] == "0xC0040007", "per-item error lost"
+            denied_read = read[2]
+            assert not denied_read["ok"] and denied_read["hresult"]["hex"] == "0xC0040006", "Read denial HRESULT changed"
+            assert denied_read["canonicalDataType"]["name"] == "VT_I4" and denied_read["accessRights"]["raw"] == 2, "registered item metadata lost"
+            assert not ({"dataType", "value", "quality"} & denied_read.keys()), "failed Read exposed undefined sample metadata"
+            assert not denied_read["timestampPresent"] and denied_read["timestamp"] is None, "failed Read exposed a source timestamp"
+            print("MCP_DA_READ_FAILURE_PASS hresult=0xC0040006 actualTypeAbsent=true canonicalTypePresent=true valuesLogged=false")
             check_fixture_arrays(client, write_enabled)
             available = client.tool("da_available_item_properties", {"itemId": "Test/Float"})
             ids = [prop["propertyId"] for prop in available["properties"] if prop["propertyId"] not in (2, 3, 4)]

@@ -304,18 +304,18 @@ func dataCallbackOnDataChange(
 			continue
 		}
 		itemHR := HRESULT(errorCodes[index])
-		valueType := DAVarType(variants[index].VT)
 		canonicalType := registration.CanonicalType
 		rights := registration.AccessRights
 		entry := SubscriptionValue{
 			ItemID:         registration.ItemID,
-			VarType:        &valueType,
 			CanonicalType:  &canonicalType,
 			AccessRights:   &rights,
 			HRESULT:        itemHR,
 			HRESULTPresent: true,
 		}
 		if itemHR.Succeeded() {
+			valueType := DAVarType(variants[index].VT)
+			entry.VarType = &valueType
 			decoded, decodeErr := decodeVariant(&variants[index], subscription.arrayLimits)
 			if decodeErr != nil {
 				if adapterErr, ok := AsAdapterError(decodeErr); ok {

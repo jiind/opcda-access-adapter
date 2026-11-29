@@ -24,6 +24,7 @@
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
 | OPC UA Browse refresh and item access rights | [Browse refresh result](#opc-ua-browse-refresh-and-item-access-rights) |
 | OPC UA nested Browse and property refresh | [Browse and property result](#opc-ua-browse-and-property-refresh) |
+| OPC UA discovery shared by multiple sessions | [Shared discovery result](#opc-ua-shared-browse-and-property-discovery) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -846,6 +847,20 @@ Go regressions also cover independent branch and property cache keys, a
 replacement branch ItemID, and discarding results when the DA connection
 changes. A new connection uses its own property inventory for scan rate and
 percent deadband decisions.
+
+### OPC UA shared Browse and property discovery
+
+On 2026-11-29 KST, two asyncua 2.0.1 sessions using Python 3.15.2 on macOS
+arm64 issued simultaneous Browse requests against a scripted DA source. The
+source returned `REQUEST_LIMIT_EXCEEDED` during branch lookup and again in a
+separate item property lookup. In each of three comparisons the earlier
+adapter returned `Bad_TooManyOperations` to one session and `Bad_NotConnected`
+to the other. The corrected adapter returned `Bad_TooManyOperations` to both
+sessions for both operations. The probe printed status names only.
+
+The Go regression verifies one source call per pair, preservation of the
+underlying adapter error, independent cancellation of a waiting request, and a
+successful new attempt after refusal.
 
 ### OPC UA subscription result
 

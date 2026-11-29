@@ -248,6 +248,7 @@ percent deadbands.
 Concurrent OPC UA branch and property requests share a source discovery result,
 including its failure status. Regression tests also cover cancellation of a
 waiting request and a fresh attempt after a failure.
+[Shared discovery result](validation/compatibility.md#opc-ua-shared-browse-and-property-discovery)
 
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64

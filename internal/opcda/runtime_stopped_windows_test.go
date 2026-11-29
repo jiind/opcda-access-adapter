@@ -111,3 +111,30 @@ func TestDAResponseRetainsPublishedResultWhenRuntimeStops(t *testing.T) {
 		})
 	}
 }
+
+func TestDASubscribeKeepsPublishedSourceFailure(t *testing.T) {
+	stopped := make(chan struct{})
+	close(stopped)
+	want := &SourceError{Operation: "IOPCServer.AddGroup", HRESULT: rpcEDisconnected}
+	accepted := make(chan *daSubscription)
+	failures := make(chan error, 1)
+
+	for range 64 {
+		failures <- want
+		subscription, err := waitForDAThreadSubscription(context.Background(), stopped, accepted, failures)
+		if subscription != nil || err != want {
+			t.Fatalf("subscription = %v, error = %v, want the exact DA error %v", subscription, err, want)
+		}
+	}
+}
+
+func TestDASubscribeStopReportsUnavailableWithoutResponse(t *testing.T) {
+	stopped := make(chan struct{})
+	close(stopped)
+	subscription, err := waitForDAThreadSubscription(
+		context.Background(), stopped, make(chan *daSubscription), make(chan error, 1),
+	)
+	if subscription != nil || !hasCode(err, CodeRuntimeUnavailable) {
+		t.Fatalf("subscription = %v, error = %v, want %s", subscription, err, CodeRuntimeUnavailable)
+	}
+}

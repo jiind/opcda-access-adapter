@@ -100,6 +100,11 @@ dispatching queued source operations. An operation already dispatched can
 publish its outcome. When the DA thread finishes cleanup, it discards any
 queued commands and reports an empty queue.
 
+The DA thread closes its Windows wake event before notifying callers that
+it has stopped. A lock orders event signaling with handle retirement, so
+a delayed signal can proceed to the caller's regular completion wait.
+[Windows event signaling](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-setevent) · [Handle closure](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-closehandle)
+
 ## Data contract
 
 Preserve exact ItemID, actual and canonical VARTYPE, raw 16-bit Quality,

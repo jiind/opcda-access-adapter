@@ -1485,6 +1485,21 @@ shutdown began. After the native STA loop exited, 386 retained three queued
 commands and amd64 retained four.
 [Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46273258386)
 
+The corrected revision passed the Windows regressions and the full OPC
+Foundation DA 2.05a fixture on 386 and amd64.
+[Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46273463861) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46273463816)
+
+### DA wake event during runtime shutdown
+
+The Windows regression starts an unconfigured runtime through its public
+constructor and waits for Shutdown to complete. It checks that the owning
+STA has cleared the closed wake handle, and that a delayed wake request
+returns successfully after the event is retired.
+
+Before the correction, the stopped DA thread still held the closed wake
+event handle on both architectures.
+[Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46274437604)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

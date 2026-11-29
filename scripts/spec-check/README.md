@@ -78,9 +78,10 @@ validation fixture.
 
 ## CI and source review
 
-Every PR runs `spec-check`. Network errors and digest mismatches fail the job;
-digest verification is never bypassed. Even a URL containing a version and
-download identifier can return changed bytes. Review the source before updating
+Every PR runs `spec-check`. Temporary HTTP responses allow two retries.
+A persistent download error fails the job. Every successful download is checked
+against its reviewed SHA-256 digest. A URL containing a version and download
+identifier can return changed bytes. Review the source before updating
 `digests.txt`.
 
 On 2026-10-11 the Part 3 Markdown was reviewed after the common failure in

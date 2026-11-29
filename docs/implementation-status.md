@@ -468,3 +468,7 @@ scope, not unfinished implementation phases.
 The PR gate includes quality, specification, interoperability, release-package,
 Windows build and test, and OPC Foundation DA fixture checks. Check the
 applicable results for a candidate with `gh pr checks`.
+
+The specification check retries temporary HTTP responses twice and checks
+the reviewed SHA-256 digest for each successful download. The retry and
+digest checks run as part of CI.

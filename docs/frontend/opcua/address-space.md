@@ -613,8 +613,8 @@ the previous branch contents stay available for a later retry.
 Each distinct target occupies one forward reference in the branch. Browse
 orders the references by first occurrence in the DA result, including
 across BrowseNext pages. Repeated entries update the target's metadata in
-source order, and the reference carries the resulting name. An item under
-multiple branches has one inverse reference per parent.
+source order. An item under multiple branches has one inverse reference per
+parent.
 [OPC UA Part 3 §4.4.4](https://reference.opcfoundation.org/specs/OPC-10000-3/4.4.4)
 
 A branch is reused for a configured refresh interval and then browsed again,
@@ -625,8 +625,11 @@ empty branch as authoritative.
 The cache uses the exact UA NodeID, DA connection generation, and whether the
 branch has stayed present. When a parent refresh finds the same child, it
 retains the child's discovered descendants and applicable item properties
-from that connection. Reference descriptions carry the current type
-definition of the local target node.
+from that connection. Each new Browse uses the current BrowseName, DisplayName,
+and type definition of the local target when requested. When several branches
+share a DA ItemID, the target's names come from the most recent discovery of
+that item. BrowseNext continues the reference descriptions captured by the
+original Browse.
 [OPC UA Part 4, ReferenceDescription](https://reference.opcfoundation.org/specs/OPC-10000-4/7.29)
 
 When a refreshed parent no longer lists a branch, the adapter removes that

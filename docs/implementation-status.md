@@ -97,6 +97,10 @@ gRPC Subscribe reports the full DA revised update rate, including rates above
 the one-hour request limit.
 [Revised rate regression](validation/compatibility.md#grpc-subscribe-revised-update-rate)
 
+gRPC Subscribe checks the DA group's invalidation signal before starting a
+`created` or `update` send. A group that already ended produces `Aborted`.
+[Stream invalidation regression](validation/compatibility.md#grpc-subscribe-invalidation-before-send)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

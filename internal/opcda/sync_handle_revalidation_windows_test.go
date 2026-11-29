@@ -26,7 +26,11 @@ func TestSyncIORevalidatesAnInvalidHandleOnTheNextRequest(t *testing.T) {
 			limits := DefaultLimits().ArrayLimits()
 			items := []DAItemID{changingFixtureItemID, "Stable.Item"}
 
-			perform := func() []HRESULT {
+			type resultMetadata struct {
+				hresult      HRESULT
+				registration ItemRegistrationVersion
+			}
+			perform := func() []resultMetadata {
 				t.Helper()
 				if operation == "Read" {
 					results, err := fixture.session.readDevice(ctx, items, limits)
@@ -39,7 +43,7 @@ func TestSyncIORevalidatesAnInvalidHandleOnTheNextRequest(t *testing.T) {
 							t.Fatalf("Read lost the expected item result at position %d", i)
 						}
 					}
-					return []HRESULT{results[0].HRESULT, results[1].HRESULT}
+					return []resultMetadata{{results[0].HRESULT, results[0].RegistrationVersion}, {results[1].HRESULT, results[1].RegistrationVersion}}
 				}
 				writes := []WriteItem{
 					{ItemID: items[0], VarType: VTI4, Value: int32(11)},
@@ -54,17 +58,20 @@ func TestSyncIORevalidatesAnInvalidHandleOnTheNextRequest(t *testing.T) {
 						t.Fatalf("Write lost the expected item result at position %d", i)
 					}
 				}
-				return []HRESULT{results[0].HRESULT, results[1].HRESULT}
+				return []resultMetadata{{results[0].HRESULT, results[0].RegistrationVersion}, {results[1].HRESULT, results[1].RegistrationVersion}}
 			}
 
-			if got := perform(); !slices.Equal(got, []HRESULT{invalidSyncHandle, SOK}) {
-				t.Fatalf("first request returned HRESULTs %v, want OPC_E_INVALIDHANDLE and S_OK", got)
+			original := ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 1}
+			stable := ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 2}
+			replacement := ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 3}
+			if got := perform(); !slices.Equal(got, []resultMetadata{{invalidSyncHandle, original}, {SOK, stable}}) {
+				t.Fatalf("first request returned %+v, want the original registrations and HRESULTs", got)
 			}
 			if fixture.adds != 0 || len(fixture.calls) != 1 || !slices.Equal(fixture.calls[0], []uint32{11, 12}) {
 				t.Fatal("the request that got the invalid handle was retried")
 			}
-			if got := perform(); !slices.Equal(got, []HRESULT{SOK, SOK}) {
-				t.Fatalf("next explicit request returned HRESULTs %v, want both successful", got)
+			if got := perform(); !slices.Equal(got, []resultMetadata{{SOK, replacement}, {SOK, stable}}) {
+				t.Fatalf("next explicit request returned %+v, want the replacement and unchanged registrations to succeed", got)
 			}
 			if fixture.adds != 1 || len(fixture.calls) != 2 || !slices.Equal(fixture.calls[1], []uint32{21, 12}) {
 				t.Fatal("the next request did not refresh only the stale handle")
@@ -85,9 +92,9 @@ type syncHandleFixture struct {
 func newSyncHandleFixture() *syncHandleFixture {
 	cache := newRegistrationCache(2, 1)
 	rights := DAAccessRights{Raw: 3, Read: true, Write: true}
-	cache.put(itemRegistration{ItemID: changingFixtureItemID, ServerHandle: 11, CanonicalType: VTI4, AccessRights: rights, Generation: 1})
-	cache.put(itemRegistration{ItemID: "Stable.Item", ServerHandle: 12, CanonicalType: VTI4, AccessRights: rights, Generation: 1})
-	fixture := &syncHandleFixture{session: &daThreadSession{generation: 1, registrations: cache}}
+	cache.put(itemRegistration{ItemID: changingFixtureItemID, ServerHandle: 11, CanonicalType: VTI4, AccessRights: rights, Generation: 1, Sequence: 1})
+	cache.put(itemRegistration{ItemID: "Stable.Item", ServerHandle: 12, CanonicalType: VTI4, AccessRights: rights, Generation: 1, Sequence: 2})
+	fixture := &syncHandleFixture{session: &daThreadSession{generation: 1, registrations: cache, nextRegistrationSequence: 2}}
 	fixture.session.itemMgt = &iopcItemMgt{VTable: &iopcItemMgtVTable{
 		AddItems: syscall.NewCallback(func(_, count, definitions, resultsOut, errorsOut uintptr) uintptr {
 			fixture.adds++

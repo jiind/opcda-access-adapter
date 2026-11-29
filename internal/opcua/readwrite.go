@@ -936,6 +936,12 @@ func (s *DataAccessService) writeToSource(ctx context.Context, items []opcda.Wri
 	}
 	for offset, index := range positions {
 		result := sourceResults[offset]
+		matched := result.ItemID == items[offset].ItemID
+		registered := matched && result.RegistrationVersion.Sequence != 0 &&
+			!(result.HRESULTPresent && sourceRejectedItem(result.HRESULT)) && !nodes[offset].IsItemPropertyNode()
+		if registered {
+			s.space.observeItemRegistration(nodes[offset], &result.CanonicalType, &result.AccessRights, connectionGeneration, result.RegistrationVersion, s.limits.MaxNodes)
+		}
 		if result.HRESULTPresent && result.HRESULT.Failed() {
 			results[index] = StatusCodeForWriteError(result.HRESULT)
 			continue
@@ -948,8 +954,8 @@ func (s *DataAccessService) writeToSource(ctx context.Context, items []opcda.Wri
 			results[index] = StatusBadTypeMismatch
 			continue
 		}
-		if result.HRESULTPresent && result.ItemID == items[offset].ItemID {
-			s.space.confirmDirectItem(nodes[offset], nil, nil, connectionGeneration, s.limits.MaxNodes)
+		if !registered && result.HRESULTPresent && matched {
+			s.space.observeItemRegistration(nodes[offset], nil, nil, connectionGeneration, opcda.ItemRegistrationVersion{}, s.limits.MaxNodes)
 		}
 		results[index] = StatusGood
 	}

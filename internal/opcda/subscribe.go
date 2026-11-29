@@ -35,6 +35,8 @@ type SubscriptionItemStatus struct {
 	HRESULT        HRESULT
 	HRESULTPresent bool
 	ErrorCode      string
+
+	RegistrationVersion ItemRegistrationVersion
 }
 
 // SubscriptionValue is one coalesced OnDataChange entry. It carries the same

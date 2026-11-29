@@ -173,9 +173,10 @@ type Node struct {
 	// AccessLevel is what the adapter reports. AccessRightsKnown records
 	// whether the source actually told us: OPC DA carries access rights in
 	// AddItems, not in Browse, so a browsed item usually arrives without them.
-	AccessLevel       byte
-	AccessRightsKnown bool
-	accessGeneration  uint64
+	AccessLevel         byte
+	AccessRightsKnown   bool
+	accessGeneration    uint64
+	registrationVersion opcda.ItemRegistrationVersion
 	// populationGeneration identifies the DA connection that supplied the
 	// node's forward references and discovered item properties.
 	populationGeneration uint64
@@ -854,7 +855,9 @@ func browseEntryID(path []string, entry opcda.BrowseEntry) (NodeID, error) {
 
 func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, connectionGeneration uint64) *Node {
 	canonicalType := entry.CanonicalType
-	if canonicalType == nil && previous != nil {
+	keepRegistration := previous != nil && previous.registrationVersion.Sequence != 0 &&
+		previous.registrationVersion.ConnectionGeneration >= connectionGeneration
+	if previous != nil && (canonicalType == nil || keepRegistration) {
 		// A fresh Browse normally omits the type that AddItems supplied.
 		canonicalType = previous.canonicalType
 	}
@@ -872,6 +875,7 @@ func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, 
 			*node = *previous
 			node.References = nil
 		}
+		node.registrationVersion = previous.registrationVersion
 		node.propertyNodeIDs = previous.propertyNodeIDs
 		for _, reference := range previous.References {
 			if (reference.IsForward && keepForward) ||
@@ -904,7 +908,7 @@ func nodeForEntry(id, parentID NodeID, entry opcda.BrowseEntry, previous *Node, 
 	node.AccessLevel, node.AccessRightsKnown = accessLevelFor(entry.AccessRights)
 	node.accessGeneration = connectionGeneration
 	if previous != nil && previous.AccessRightsKnown &&
-		(entry.AccessRights == nil || previous.accessGeneration > connectionGeneration) {
+		(entry.AccessRights == nil || previous.accessGeneration > connectionGeneration || keepRegistration) {
 		node.AccessLevel = previous.AccessLevel
 		node.AccessRightsKnown = true
 		node.accessGeneration = previous.accessGeneration
@@ -958,13 +962,16 @@ func (node *Node) deniesAccess(access byte, connectionGeneration uint64) bool {
 // neither. A Read goes through AddItems, so its result is the source telling us
 // — and recording it makes the node's attributes accurate for every client that
 // comes after, rather than leaving them permanently unknown.
-func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64) {
-	if canonicalType == nil && rights == nil {
+func (s *AddressSpace) LearnFromRead(id NodeID, result opcda.ReadResult, connectionGeneration uint64) {
+	if result.CanonicalType == nil && result.AccessRights == nil {
+		return
+	}
+	if result.HRESULTPresent && sourceRejectedItem(result.HRESULT) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.learnItemMetadata(s.nodes[nodeKey(id)], canonicalType, rights, connectionGeneration)
+	s.learnItemMetadata(s.nodes[nodeKey(id)], result.CanonicalType, result.AccessRights, connectionGeneration, result.RegistrationVersion)
 }
 
 func (s *AddressSpace) observeValueReads(nodes []*Node, results []opcda.ReadResult, connectionGeneration uint64, maxNodes int) {
@@ -972,24 +979,28 @@ func (s *AddressSpace) observeValueReads(nodes []*Node, results []opcda.ReadResu
 	defer s.mu.Unlock()
 	for index, observed := range nodes {
 		result := results[index]
-		rejected := result.HRESULTPresent && (result.HRESULT == OPCEUnknownItemID || result.HRESULT == OPCEInvalidItemID)
+		rejected := result.HRESULTPresent && sourceRejectedItem(result.HRESULT)
 		wrongItem := observed.unconfirmedDirectItem && result.ItemID != observed.ItemID
 		confirmed := result.CanonicalType != nil || result.AccessRights != nil || result.Value != nil || result.UndecodedSample != nil
 		if rejected || wrongItem || !confirmed {
 			s.releaseUnconfirmedItem(observed)
 			continue
 		}
-		s.learnItemMetadata(s.nodeForObservation(observed, maxNodes), result.CanonicalType, result.AccessRights, connectionGeneration)
+		s.learnItemMetadata(s.nodeForObservation(observed, maxNodes), result.CanonicalType, result.AccessRights, connectionGeneration, result.RegistrationVersion)
 	}
 }
 
-func (s *AddressSpace) confirmDirectItem(observed *Node, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64, maxNodes int) {
-	if observed == nil || !observed.unconfirmedDirectItem {
+func sourceRejectedItem(hr opcda.HRESULT) bool {
+	return hr == OPCEUnknownItemID || hr == OPCEInvalidItemID || hr == OPCEInvalidHandle
+}
+
+func (s *AddressSpace) observeItemRegistration(observed *Node, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64, version opcda.ItemRegistrationVersion, maxNodes int) {
+	if observed == nil || (!observed.unconfirmedDirectItem && version.Sequence == 0) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.learnItemMetadata(s.nodeForObservation(observed, maxNodes), canonicalType, rights, connectionGeneration)
+	s.learnItemMetadata(s.nodeForObservation(observed, maxNodes), canonicalType, rights, connectionGeneration, version)
 }
 
 // nodeForObservation runs under the write lock and accounts for a reservation
@@ -1027,19 +1038,31 @@ func (s *AddressSpace) releaseUnconfirmedItem(observed *Node) {
 }
 
 // learnItemMetadata runs under the address-space write lock.
-func (s *AddressSpace) learnItemMetadata(node *Node, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64) {
-	if node == nil || node.Class != NodeClassVariable || connectionGeneration < node.accessGeneration {
+func (s *AddressSpace) learnItemMetadata(node *Node, canonicalType *opcda.DAVarType, rights *opcda.DAAccessRights, connectionGeneration uint64, version opcda.ItemRegistrationVersion) {
+	if node == nil || node.Class != NodeClassVariable {
+		return
+	}
+	if version.Sequence != 0 {
+		connectionGeneration = version.ConnectionGeneration
+	}
+	current := node.registrationVersion
+	if connectionGeneration < max(node.accessGeneration, current.ConnectionGeneration) ||
+		(connectionGeneration == current.ConnectionGeneration && current.Sequence != 0 && version.Sequence <= current.Sequence) {
+		// A callback or Read can arrive after a newer AddItems result.
 		return
 	}
 	learnType := canonicalType != nil && (node.canonicalType == nil || *node.canonicalType != *canonicalType)
-	learnRights := rights != nil && (!node.AccessRightsKnown || connectionGeneration > node.accessGeneration)
-	if !learnType && !learnRights && !node.unconfirmedDirectItem {
+	learnRights := rights != nil && (version.Sequence != 0 || !node.AccessRightsKnown || connectionGeneration > node.accessGeneration)
+	if !learnType && !learnRights && !node.unconfirmedDirectItem && version.Sequence == 0 {
 		return
 	}
 
 	// Readers can hold the previous node while its metadata is learned.
 	enriched := *node
 	enriched.unconfirmedDirectItem = false
+	if version.Sequence != 0 {
+		enriched.registrationVersion = version
+	}
 	if learnType {
 		applyDAVariableType(&enriched, *canonicalType)
 	}

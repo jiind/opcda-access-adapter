@@ -353,18 +353,7 @@ func (session *daThreadSession) addItems(itemIDs []DAItemID) ([]registrationAtte
 		if itemHR.Failed() {
 			continue
 		}
-		rights := DAAccessRights{
-			Raw:   addResults[index].AccessRights,
-			Read:  addResults[index].AccessRights&opcAccessRightRead != 0,
-			Write: addResults[index].AccessRights&opcAccessRightWrite != 0,
-		}
-		registration := itemRegistration{
-			ItemID:        itemID,
-			ServerHandle:  addResults[index].ServerHandle,
-			CanonicalType: DAVarType(addResults[index].CanonicalDataType),
-			AccessRights:  rights,
-			Generation:    session.generation,
-		}
+		registration := session.newItemRegistration(itemID, &addResults[index])
 		if !session.registrations.put(registration) {
 			attempts[index].errorCode = string(CodeRegisteredItemLimit)
 			continue
@@ -373,6 +362,22 @@ func (session *daThreadSession) addItems(itemIDs []DAItemID) ([]registrationAtte
 		attempts[index].ok = true
 	}
 	return attempts, nil
+}
+
+func (session *daThreadSession) newItemRegistration(itemID DAItemID, result *opcItemResult) itemRegistration {
+	session.nextRegistrationSequence++
+	return itemRegistration{
+		ItemID:        itemID,
+		ServerHandle:  result.ServerHandle,
+		CanonicalType: DAVarType(result.CanonicalDataType),
+		AccessRights: DAAccessRights{
+			Raw:   result.AccessRights,
+			Read:  result.AccessRights&opcAccessRightRead != 0,
+			Write: result.AccessRights&opcAccessRightWrite != 0,
+		},
+		Generation: session.generation,
+		Sequence:   session.nextRegistrationSequence,
+	}
 }
 
 func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItemID, limits ArrayLimits) ([]ReadResult, error) {
@@ -433,6 +438,7 @@ func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItem
 		rights := registrations[resultIndex].AccessRights
 		results[resultIndex].CanonicalType = &canonicalType
 		results[resultIndex].AccessRights = &rights
+		results[resultIndex].RegistrationVersion = registrations[resultIndex].version()
 		if itemHR.Succeeded() {
 			state := &states[readIndex]
 			results[resultIndex].decodeSample(&state.Value, state.Quality, state.Timestamp, limits)

@@ -8,6 +8,11 @@ type itemRegistration struct {
 	CanonicalType DAVarType
 	AccessRights  DAAccessRights
 	Generation    uint64
+	Sequence      uint64
+}
+
+func (registration itemRegistration) version() ItemRegistrationVersion {
+	return ItemRegistrationVersion{ConnectionGeneration: registration.Generation, Sequence: registration.Sequence}
 }
 
 type registrationCache struct {

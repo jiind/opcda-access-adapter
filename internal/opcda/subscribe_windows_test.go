@@ -155,9 +155,9 @@ func newDataChangeFixture(t *testing.T) *dataChangeFixture {
 		itemCount:         2,
 		maxBSTRCodeUnits:  DefaultLimits().MaxBSTRCodeUnits,
 		registrations: map[uint32]itemRegistration{
-			1: {ItemID: "Random.Int4", ServerHandle: 11, CanonicalType: VTI4, Generation: 1,
+			1: {ItemID: "Random.Int4", ServerHandle: 11, CanonicalType: VTI4, Generation: 1, Sequence: 4,
 				AccessRights: DAAccessRights{Raw: 1, Read: true}},
-			2: {ItemID: "Random.Real4", ServerHandle: 12, CanonicalType: VTR4, Generation: 1,
+			2: {ItemID: "Random.Real4", ServerHandle: 12, CanonicalType: VTR4, Generation: 1, Sequence: 5,
 				AccessRights: DAAccessRights{Raw: 3, Read: true, Write: true}},
 		},
 		pending: newPendingUpdates(2),
@@ -227,6 +227,9 @@ func TestOnDataChangeCoalescesIntoPendingSet(t *testing.T) {
 	}
 	if values[1].AccessRights == nil || !values[1].AccessRights.Write {
 		t.Fatal("access rights were not preserved")
+	}
+	if want := (ItemRegistrationVersion{ConnectionGeneration: 1, Sequence: 5}); values[1].RegistrationVersion != want {
+		t.Fatalf("registration version = %+v, want %+v", values[1].RegistrationVersion, want)
 	}
 	if fixture.subscription.RejectedNotifications() != 0 {
 		t.Fatal("a well-formed notification was rejected")

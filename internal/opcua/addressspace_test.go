@@ -277,7 +277,7 @@ func TestReadTeachesTheAddressSpaceAnArrayType(t *testing.T) {
 		t.Fatal("the item should start without source type metadata")
 	}
 
-	space.LearnFromRead(id, varType(opcda.VTI4|opcda.VTArray), nil, 0)
+	space.LearnFromRead(id, opcda.ReadResult{CanonicalType: varType(opcda.VTI4 | opcda.VTArray)}, 0)
 	node, ok := space.Node(id)
 	if !ok || node.ValueRank != ValueRankOneOrMoreDimensions || !node.DataType.Equal(NumericNodeID(0, NodeIDInt32)) {
 		t.Fatalf("unexpected metadata after learning the array type: %+v", node)

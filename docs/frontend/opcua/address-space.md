@@ -563,6 +563,10 @@ Concurrent clients asking for the same branch **share one DA call**. A DA Browse
 is serialized on the runtime's owning thread, so several identical calls would
 queue behind each other for no benefit.
 
+Clients waiting for the same branch or property discovery receive the source
+failure from that call. An individual request can cancel its wait while the
+shared discovery continues. A later request can retry a failed discovery.
+
 A population failure is reported for **that node alone**; other nodes in the
 same Browse request are unaffected, and a standard node needs no population at
 all.

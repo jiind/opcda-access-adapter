@@ -13,6 +13,7 @@ on:
     paths:
       - .github/workflows/real-da-validation.yml
       - scripts/windows/**
+      - scripts/interop/ua_client_reconnect.py
       - cmd/adapter/**
       - internal/opcda/**
       - internal/opcua/**
@@ -101,6 +102,15 @@ jobs:
           -StageRoot "${{ runner.temp }}/opccorestage_${{ matrix.platform }}"
           -Platform "${{ matrix.platform }}"
 
+      - name: Install the independent OPC UA client in a virtual environment
+        shell: pwsh
+        run: |
+          $environment = Join-Path $env:RUNNER_TEMP 'opcua-client'
+          python -m venv $environment
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $environment 'Scripts/python.exe') -m pip --disable-pip-version-check --no-input install asyncua==2.0.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Validate real DA semantics, frontend stability, failure recovery, and soak
         shell: pwsh
         env:
@@ -116,5 +126,6 @@ jobs:
           -SubscribeProbePath "_test/subscribe-probe-${{ matrix.arch }}.exe"
           -LatencyProbePath "_test/latency-probe-${{ matrix.arch }}.exe"
           -OPCUAProbePath "_test/opcua-probe-${{ matrix.arch }}.exe"
+          -OPCUAClientPython "${{ runner.temp }}/opcua-client/Scripts/python.exe"
           -DAErrorProbePath "_test/da-error-probe-${{ matrix.arch }}.exe"
           -FailureCycles 3

@@ -21,6 +21,8 @@ param(
 
     [string]$OPCUAProbePath,
 
+    [string]$OPCUAClientPython,
+
     [string]$DAErrorProbePath,
 
     [ValidateRange(0, 10)]
@@ -293,14 +295,9 @@ function Start-OPCUAAdapter {
     $env:OPCDA_OPCUA_LISTEN = "127.0.0.1:$Port"
     $env:OPCDA_OPCUA_ENDPOINT_URL = "opc.tcp://127.0.0.1:$Port"
     $env:OPCDA_OPCUA_APPLICATION_URI = 'urn:validation:opcda-access-adapter'
-    $env:OPCDA_OPCUA_NAMESPACE_URI = 'urn:validation:opcda-access-adapter'
-    # The known SecurityPolicy and transport profile URIs are defined by
-    # OPC 10000-7, which this project has not transcribed. The validation run
-    # supplies placeholders and asserts only that the server publishes exactly
-    # what it was configured with; it does not claim these are the standard
-    # URIs.
-    $env:OPCDA_OPCUA_SECURITY_POLICY_URI = 'urn:validation:security-policy:none'
-    $env:OPCDA_OPCUA_TRANSPORT_PROFILE_URI = 'urn:validation:transport:uatcp-uasc-uabinary'
+    $env:OPCDA_OPCUA_NAMESPACE_URI = 'urn:validation:opcda-access-adapter:source'
+    $env:OPCDA_OPCUA_SECURITY_POLICY_URI = 'http://opcfoundation.org/UA/SecurityPolicy#None'
+    $env:OPCDA_OPCUA_TRANSPORT_PROFILE_URI = 'http://opcfoundation.org/UA-Profile/Transport/uatcp-uasc-uabinary'
     $env:OPCDA_OPCUA_SOURCE_FOLDER = 'Source'
     # The subscription scenario needs Write, because the fixture's Test items
     # are static and would otherwise only ever produce the server's initial
@@ -335,7 +332,7 @@ function Test-OPCUAFrontend {
         $arguments = @(
             '-address', "127.0.0.1:$port",
             '-endpoint-url', "opc.tcp://127.0.0.1:$port",
-            '-security-policy-uri', 'urn:validation:security-policy:none',
+            '-security-policy-uri', $env:OPCDA_OPCUA_SECURITY_POLICY_URI,
             '-write-enabled',
             '-array-fixture',
             '-analog-fixture',
@@ -352,6 +349,14 @@ function Test-OPCUAFrontend {
         Assert-True ($listeners.Count -eq 1) 'OPC UA adapter did not expose exactly one TCP listener'
         Assert-True ($listeners[0].LocalAddress -eq '127.0.0.1' -and [int]$listeners[0].LocalPort -eq $port) `
             'OPC UA adapter listener was reachable beyond IPv4 loopback'
+        if ($null -ne $script:OPCUAClientPythonExecutable) {
+            $clientProbe = Join-Path $PSScriptRoot '../interop/ua_client_reconnect.py'
+            $clientResult = Invoke-NativeProcess -FilePath $script:OPCUAClientPythonExecutable -ArgumentList @(
+                $clientProbe, "opc.tcp://127.0.0.1:$port",
+                '--namespace-uri', $env:OPCDA_OPCUA_NAMESPACE_URI, '--item-id', 'Test/Float'
+            ) -TimeoutSeconds 60 -PassThru
+            Assert-True ($clientResult -match '(?m)^OPCUA_ASYNCUA_RECONNECT_PASS ') 'asyncua did not report successful recovery'
+        }
         Write-Host "OPCUA_FRONTEND_PASS arch=$AdapterArch securityMode=None writeEnabled=true subscription=true valuesLogged=false"
     }
     finally {
@@ -1668,6 +1673,13 @@ $script:OPCUAProbeExecutable = if ([string]::IsNullOrWhiteSpace($OPCUAProbePath)
 }
 else {
     (Resolve-Path -LiteralPath $OPCUAProbePath).Path
+}
+$script:OPCUAClientPythonExecutable = if ([string]::IsNullOrWhiteSpace($OPCUAClientPython)) {
+    $null
+}
+else {
+    Assert-True ($null -ne $script:OPCUAProbeExecutable) '-OPCUAClientPython requires -OPCUAProbePath for the shared fixture'
+    (Resolve-Path -LiteralPath $OPCUAClientPython).Path
 }
 $script:DAErrorProbeExecutable = if ([string]::IsNullOrWhiteSpace($DAErrorProbePath)) {
     $null

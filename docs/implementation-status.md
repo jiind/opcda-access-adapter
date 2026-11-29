@@ -192,6 +192,10 @@ recovered the unacknowledged notification with Republish and received the
 next pending notification from the original subscription.
 [Transport reactivation result](validation/compatibility.md#opc-ua-transport-reactivation-with-a-live-da-source)
 
+The Windows fixture workflow runs asyncua 2.0.1 as an independent client. It
+checks automatic reuse of the session, recreation of the subscription, and
+Float delivery and cleanup after a transport interruption.
+
 The real-DA gRPC probe passed on Windows 386 and amd64. Subscribe delivered
 the exact changed and restored scalar values. During an outage, the same
 client observed Read and Write refusal and stream invalidation. Explicit

@@ -507,17 +507,15 @@ func (s *DataAccessService) readFromSource(ctx context.Context, itemIDs []opcda.
 	sourceResults, err := s.runtime.ReadBatch(readCtx, opcda.ReadRequest{
 		Items: itemIDs, Source: opcda.DADataSourceDevice,
 	})
-	if err != nil {
-		status := statusForRuntimeError(err)
+	if err != nil || len(sourceResults) != len(itemIDs) {
+		status := StatusBadInternalError
+		if err != nil {
+			status = statusForRuntimeError(err)
+		}
 		for _, index := range positions {
 			results[index] = failedDataValue(status)
 		}
-		return
-	}
-	if len(sourceResults) != len(itemIDs) {
-		for _, index := range positions {
-			results[index] = failedDataValue(StatusBadInternalError)
-		}
+		s.space.observeValueReads(nodes, nil, connectionGeneration, s.limits.MaxNodes)
 		return
 	}
 	for offset, index := range positions {

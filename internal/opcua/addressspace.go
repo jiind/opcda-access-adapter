@@ -967,24 +967,26 @@ func (s *AddressSpace) LearnFromRead(id NodeID, canonicalType *opcda.DAVarType, 
 	s.learnItemMetadata(s.nodes[nodeKey(id)], canonicalType, rights, connectionGeneration)
 }
 
+// observeValueReads records source metadata and releases reservations that the
+// Read could not confirm. A nil result slice means no usable batch arrived.
 func (s *AddressSpace) observeValueReads(nodes []*Node, results []opcda.ReadResult, connectionGeneration uint64, maxNodes int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for index, observed := range nodes {
-		result := results[index]
-		if observed.unconfirmedDirectItem && result.ItemID != observed.ItemID {
-			continue
+		var result opcda.ReadResult
+		if index < len(results) {
+			result = results[index]
 		}
 		key := nodeKey(observed.ID)
 		current := s.nodes[key]
-		if result.HRESULTPresent && (result.HRESULT == OPCEUnknownItemID || result.HRESULT == OPCEInvalidItemID) {
+		rejected := result.HRESULTPresent && (result.HRESULT == OPCEUnknownItemID || result.HRESULT == OPCEInvalidItemID)
+		wrongItem := observed.unconfirmedDirectItem && result.ItemID != observed.ItemID
+		confirmed := result.CanonicalType != nil || result.AccessRights != nil || result.Value != nil || result.UndecodedSample != nil
+		if rejected || wrongItem || !confirmed {
 			// Keep nodes confirmed by Browse or another result while Read was running.
 			if current == observed && observed.unconfirmedDirectItem {
 				delete(s.nodes, key)
 			}
-			continue
-		}
-		if result.CanonicalType == nil && result.AccessRights == nil && result.Value == nil {
 			continue
 		}
 		if current == nil && observed.unconfirmedDirectItem &&

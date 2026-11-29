@@ -302,6 +302,11 @@ its exact DA ItemID as DisplayName. Browse attaches the source's name to the
 same variable when it discovers the item.
 [Direct BrowseName result](validation/compatibility.md#opc-ua-browsename-before-source-discovery)
 
+Vendor properties have unique bounded BrowseNames within their owning item.
+A supplied DA description is the DisplayName, and property Read uses the
+same DA owner and PropertyID.
+[Vendor property name result](validation/compatibility.md#opc-ua-vendor-property-browsenames)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

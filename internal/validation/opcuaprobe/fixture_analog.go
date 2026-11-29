@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jiind/opcda-access-adapter/internal/opcua"
 )
@@ -51,7 +54,7 @@ func (c *client) validateFixtureAnalog(ctx context.Context, token opcua.ChannelS
 	defer func() {
 		err = errors.Join(err, c.deleteSubscription(token, session, id))
 		if err == nil {
-			fmt.Println("OPCUA_REAL_DA_DEADBAND_PASS euRange=true belowSuppressed=true aboveDelivered=true nonAnalogRejected=true nanRejected=true restored=true released=true valuesLogged=false")
+			fmt.Println("OPCUA_REAL_DA_DEADBAND_PASS euRange=true propertyNames=true belowSuppressed=true aboveDelivered=true nonAnalogRejected=true nanRejected=true restored=true released=true valuesLogged=false")
 		}
 	}()
 
@@ -154,6 +157,7 @@ func (c *client) validateFixtureEURange(token opcua.ChannelSecurityToken, sessio
 		return err
 	}
 	node := opcua.ItemPropertyNodeID(fixtureAnalogItem, "EURange")
+	names := make(map[opcua.QualifiedName]bool)
 	var found bool
 	for _, reference := range references {
 		if !reference.IsForward || !reference.ReferenceTypeID.Equal(opcua.NumericNodeID(0, opcua.NodeIDHasProperty)) {
@@ -162,7 +166,16 @@ func (c *client) validateFixtureEURange(token opcua.ChannelSecurityToken, sessio
 		if !nodeIDWithinStringBounds(reference.NodeID.NodeID) {
 			return fmt.Errorf("a DA property returned a string NodeID outside the UA identifier bounds")
 		}
-		if reference.BrowseName.Name == "EURange" && reference.NodeID.NodeID.Equal(node) {
+		name := reference.BrowseName
+		if name.Name == "" || !utf8.ValidString(name.Name) || utf8.RuneCountInString(name.Name) > 512 ||
+			strings.ContainsFunc(name.Name, unicode.IsControl) {
+			return fmt.Errorf("a DA property returned a BrowseName outside the UA name bounds")
+		}
+		if names[name] {
+			return fmt.Errorf("two DA properties of the same item have the same BrowseName")
+		}
+		names[name] = true
+		if name.Name == "EURange" && reference.NodeID.NodeID.Equal(node) {
 			found = true
 		}
 	}

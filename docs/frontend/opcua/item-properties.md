@@ -54,9 +54,9 @@ through below, under the VariableType.
 Everything a source offers that the nine named rows do not claim becomes a
 Variable of `PropertyType`, following A.3.1.4:
 
-- the DA property's **description** is the BrowseName and DisplayName; a
-  property offered without one is named from its identifier, because a node
-  needs a name and that is the only other thing that names it;
+- The DA property's **description** supplies DisplayName and, when unique and
+  within the UA limits, BrowseName. A property without a description gets a
+  name from its PropertyID.
 - its **PropertyID** is part of the NodeId — the identifier rather than the
   description, because a description is the server's prose and can change
   without the property changing;
@@ -340,13 +340,13 @@ property described "EURange" distinct from the standard one: 8.3 says the
 namespace "is provided to make the BrowseName unique in some cases in the
 context of a Node (e.g. Properties of a Node)".
 
-Two vendor properties described identically are told apart by their property
-identifier, which A.3.1.4 keys them by: `Loop Gain (5001)` and `Loop Gain
-(5002)`. Clause 5.6.3 requires that "the BrowseName of a Property shall be
-unique in the context of the Node containing the Properties", and nothing stops
-a source describing two of an item's properties the same way. The description is
-kept alongside the identifier rather than replaced by it, because it is still
-what the source called the property.
+Each item has unique property BrowseNames. Repeated descriptions gain their
+PropertyID when the combined name fits and is available, as in
+`Loop Gain (5001)` and `Loop Gain (5002)`. A missing description or a name that
+still conflicts or exceeds the UA limits uses `Property<ID>` with a numeric
+suffix when needed. A supplied description is the DisplayName.
+[OPC UA Part 3 §4.5.2](https://reference.opcfoundation.org/specs/OPC-10000-3/4.5.2)
+· [OPC UA Part 3 §8.3](https://reference.opcfoundation.org/specs/OPC-10000-3/8.3)
 
 ### The property types are the standard types', not Table A.1's column
 

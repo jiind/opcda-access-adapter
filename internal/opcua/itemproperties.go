@@ -411,9 +411,9 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 	for _, binding := range variableType.Properties {
 		proposed = append(proposed, nodeForPropertyBinding(itemID, binding))
 	}
-	duplicated := duplicateDescriptions(others)
+	names := otherPropertyBrowseNames(others)
 	for _, offered := range others {
-		proposed = append(proposed, otherPropertyNode(itemID, offered, duplicated[offered.Description]))
+		proposed = append(proposed, otherPropertyNode(itemID, offered, names[offered.ID]))
 	}
 
 	nextCount := len(s.nodes) - s.standardNodeCount
@@ -640,51 +640,71 @@ func otherPropertiesFor(available []opcda.AvailableProperty, claimed []itemPrope
 		if property.VarType.IsByRef() {
 			continue
 		}
+		used[property.ID] = struct{}{}
 		others = append(others, property)
 	}
 	return others
 }
 
-// otherPropertyNode builds the node for one unnamed DA property, following
-// A.3.1.4: the description names it, and its DA DataType is its DataType.
-// duplicateDescriptions reports which descriptions a source used more than
-// once. OPC 10000-3 5.6.3 requires that "the BrowseName of a Property shall be
-// unique in the context of the Node containing the Properties", and nothing
-// stops a source describing two of an item's properties identically.
-func duplicateDescriptions(properties []opcda.AvailableProperty) map[string]bool {
-	seen := make(map[string]int, len(properties))
+// otherPropertyBrowseNames assigns unique names within the owning item, as
+// OPC 10000-3 §4.5.2 requires. A unique source description takes precedence
+// over a generated name.
+func otherPropertyBrowseNames(properties []opcda.AvailableProperty) map[opcda.PropertyID]string {
+	counts := make(map[string]int, len(properties))
 	for _, property := range properties {
-		seen[property.Description]++
+		counts[property.Description]++
 	}
-	duplicated := make(map[string]bool)
-	for description, count := range seen {
-		if count > 1 && description != "" {
-			duplicated[description] = true
+	names := make(map[opcda.PropertyID]string, len(properties))
+	used := make(map[string]bool, len(properties))
+	for _, property := range properties {
+		name := property.Description
+		if name != "" && counts[name] == 1 && qualifiedNameTextWithinBounds(name) {
+			names[property.ID] = name
+			used[name] = true
 		}
 	}
-	return duplicated
+	// Reserve the description with its PropertyID wherever that form fits.
+	for _, property := range properties {
+		description := property.Description
+		if description == "" || counts[description] < 2 || !qualifiedNameTextWithinBounds(description) {
+			continue
+		}
+		name := fmt.Sprintf("%s (%d)", description, property.ID)
+		if qualifiedNameTextWithinBounds(name) && !used[name] {
+			names[property.ID] = name
+			used[name] = true
+		}
+	}
+	for _, property := range properties {
+		if names[property.ID] != "" {
+			continue
+		}
+		base := defaultPropertyName(property.ID)
+		name := base
+		for suffix := 1; used[name]; suffix++ {
+			name = fmt.Sprintf("%s (%d)", base, suffix)
+		}
+		names[property.ID] = name
+		used[name] = true
+	}
+	return names
 }
 
-func otherPropertyNode(itemID opcda.DAItemID, property opcda.AvailableProperty, shared bool) *Node {
-	// A source that offers no description still needs a BrowseName, and the
-	// property identifier is the only other thing that names it.
-	name := property.Description
-	if name == "" || shared {
-		// The identifier is what A.3.1.4 keys these properties by, so it is
-		// the one thing that distinguishes two the source described alike.
-		// The description is kept alongside it rather than discarded, because
-		// it is still what the source called the property.
-		if name == "" {
-			name = "Property" + strconv.FormatUint(uint64(property.ID), 10)
-		} else {
-			name += " (" + strconv.FormatUint(uint64(property.ID), 10) + ")"
-		}
+func defaultPropertyName(id opcda.PropertyID) string {
+	return "Property" + strconv.FormatUint(uint64(id), 10)
+}
+
+// otherPropertyNode carries the source's display text and property binding.
+func otherPropertyNode(itemID opcda.DAItemID, property opcda.AvailableProperty, browseName string) *Node {
+	displayName := property.Description
+	if displayName == "" {
+		displayName = defaultPropertyName(property.ID)
 	}
 	node := &Node{
 		ID:                OtherPropertyNodeID(itemID, property.ID),
 		Class:             NodeClassVariable,
-		BrowseName:        QualifiedName{Namespace: AdapterNamespaceIndex, Name: name},
-		DisplayName:       LocalizedText{Text: name},
+		BrowseName:        QualifiedName{Namespace: AdapterNamespaceIndex, Name: browseName},
+		DisplayName:       LocalizedText{Text: displayName},
 		TypeDefinition:    NumericNodeID(0, NodeIDPropertyType),
 		DataType:          NumericNodeID(0, NodeIDBaseDataType),
 		ItemID:            itemID,

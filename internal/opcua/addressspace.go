@@ -708,7 +708,7 @@ func (s *AddressSpace) populateBranch(path []string, expected *browseBranch, ent
 	// Validate and count the complete update before retiring a branch or
 	// publishing any new links. The node budget applies to the resulting space.
 	ids := make([]NodeID, len(entries))
-	returned := make(map[string]struct{}, len(entries))
+	forwardPositions := make(map[string]int, len(entries))
 	additions := 0
 	for index, entry := range entries {
 		id, err := browseEntryID(path, entry)
@@ -717,14 +717,14 @@ func (s *AddressSpace) populateBranch(path []string, expected *browseBranch, ent
 		}
 		ids[index] = id
 		key := nodeKey(id)
-		if _, duplicate := returned[key]; !duplicate {
-			returned[key] = struct{}{}
+		if _, duplicate := forwardPositions[key]; !duplicate {
+			forwardPositions[key] = len(forwardPositions)
 			if s.nodes[key] == nil {
 				additions++
 			}
 		}
 	}
-	retired := s.retiredBranches(previous, returned)
+	retired := s.retiredBranches(previous, forwardPositions)
 	remaining := maxNodes - (len(s.nodes) - s.standardNodeCount)
 	if growth := additions - len(retired); growth > 0 && growth > remaining {
 		return nil, nil, uacpError(StatusBadTooManyOperations, "the address space would exceed its %d node limit", maxNodes)
@@ -734,7 +734,7 @@ func (s *AddressSpace) populateBranch(path []string, expected *browseBranch, ent
 		delete(s.nodes, nodeKey(branch.ID))
 		s.detachItemLinks(branch, nil)
 	}
-	s.detachItemLinks(previous, returned)
+	s.detachItemLinks(previous, forwardPositions)
 
 	// Publish a new snapshot so a concurrent Browse can finish reading the
 	// previous references. The source supplies this branch's forward links.
@@ -747,6 +747,10 @@ func (s *AddressSpace) populateBranch(path []string, expected *browseBranch, ent
 		}
 	}
 
+	// OPC 10000-3 §4.4.4 identifies a reference by its source, type,
+	// and target. Use one slot per target, ordered by first occurrence.
+	forwardStart := len(parent.References)
+	parent.References = slices.Grow(parent.References, len(forwardPositions))[:forwardStart+len(forwardPositions)]
 	for index, entry := range entries {
 		id := ids[index]
 		key := nodeKey(id)
@@ -772,14 +776,16 @@ func (s *AddressSpace) populateBranch(path []string, expected *browseBranch, ent
 		if entry.Kind == opcda.BrowseEntryItem {
 			reference = NumericNodeID(0, NodeIDHasComponent)
 		}
-		addForward(&parent, reference, child)
+		// Repeated entries can contribute metadata to the same item.
+		// Keep its single reference in sync with the resulting node.
+		parent.References[forwardStart+forwardPositions[key]] = referenceTo(reference, child, true)
 		addInverse(child, reference, &parent)
 	}
 	s.nodes[nodeKey(parent.ID)] = &parent
 	return &parent, retired, nil
 }
 
-func (s *AddressSpace) retiredBranches(parent *Node, returned map[string]struct{}) []*Node {
+func (s *AddressSpace) retiredBranches(parent *Node, returned map[string]int) []*Node {
 	branches := []*Node{parent}
 	seen := make(map[*browseBranch]struct{})
 	for index := 0; index < len(branches); index++ {
@@ -804,7 +810,7 @@ func (s *AddressSpace) retiredBranches(parent *Node, returned map[string]struct{
 	return branches[1:]
 }
 
-func (s *AddressSpace) detachItemLinks(parent *Node, returned map[string]struct{}) {
+func (s *AddressSpace) detachItemLinks(parent *Node, returned map[string]int) {
 	for _, reference := range parent.References {
 		if !reference.IsForward || reference.NodeClass != NodeClassVariable {
 			continue

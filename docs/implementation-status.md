@@ -319,6 +319,11 @@ OPC UA Browse validates each description before DA discovery. Request errors
 keep their operation-level status alongside the results for valid descriptions.
 [Browse validation result](validation/compatibility.md#opc-ua-browse-validation-before-discovery)
 
+OPC UA Browse publishes one reference per distinct DA child in each branch.
+BrowseNext follows first-occurrence order and the reference shows the target's
+final metadata from that DA result.
+[Browse reference result](validation/compatibility.md#opc-ua-unique-da-browse-references)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

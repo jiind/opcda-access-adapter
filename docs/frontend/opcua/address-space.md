@@ -610,6 +610,13 @@ folders before changing the address space. A refresh can reuse known NodeIDs
 and remove or replace folders at the limit. If the update exceeds the budget,
 the previous branch contents stay available for a later retry.
 
+Each distinct target occupies one forward reference in the branch. Browse
+orders the references by first occurrence in the DA result, including
+across BrowseNext pages. Repeated entries update the target's metadata in
+source order, and the reference carries the resulting name. An item under
+multiple branches has one inverse reference per parent.
+[OPC UA Part 3 §4.4.4](https://reference.opcfoundation.org/specs/OPC-10000-3/4.4.4)
+
 A branch is reused for a configured refresh interval and then browsed again,
 because a DA address space can change while the server runs. A **failed browse
 is not recorded as done**, so the next caller retries rather than treating an

@@ -506,6 +506,12 @@ timestamps or an `indexRange`. The DA core writes **values only**, so a write
 carrying a source timestamp, a server timestamp, a status code, or an index
 range is refused before it reaches the source.
 
+A writable property uses the exact DA ItemID reported for it by the current
+connection. After reconnect, a Write through the earlier property mapping
+returns `Bad_NotConnected`. Browse the owning item for the current mapping
+before issuing a new Write. The DA thread also checks the connection before
+registering the target of a queued request.
+
 ### Encoding details worth stating
 
 `DataValue`'s mask means a field is written only when it carries information: a

@@ -86,6 +86,9 @@ type WriteItem struct {
 	ItemID  DAItemID
 	VarType DAVarType
 	Value   any
+	// RequiredConnectionGeneration binds an ItemID resolved through discovery
+	// to that connection. Zero allows a direct ItemID on the active connection.
+	RequiredConnectionGeneration uint64
 }
 
 type WriteResult struct {

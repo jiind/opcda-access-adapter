@@ -14,32 +14,38 @@ import (
 )
 
 func (session *daThreadSession) writeValues(ctx context.Context, items []WriteItem, limits ArrayLimits) (resultsOut []WriteResult, errOut error) {
-	itemIDs := make([]DAItemID, len(items))
-	for index := range items {
-		itemIDs[index] = items[index].ItemID
+	results := make([]WriteResult, len(items))
+	itemIDs := make([]DAItemID, 0, len(items))
+	registrationPositions := make([]int, 0, len(items))
+	for index, item := range items {
+		results[index].ItemID = item.ItemID
+		if required := item.RequiredConnectionGeneration; required != 0 && required != session.generation {
+			results[index].ErrorCode = string(CodeRuntimeUnavailable)
+			continue
+		}
+		itemIDs = append(itemIDs, item.ItemID)
+		registrationPositions = append(registrationPositions, index)
+	}
+	if len(itemIDs) == 0 {
+		return results, nil
 	}
 	registrations, registered, registrationResults, err := session.resolveRegistrations(ctx, itemIDs)
 	if err != nil {
 		return nil, err
 	}
-	results := make([]WriteResult, len(items))
-	for index := range items {
-		results[index] = WriteResult{
-			ItemID:         items[index].ItemID,
-			HRESULT:        registrationResults[index].HRESULT,
-			HRESULTPresent: registrationResults[index].HRESULTPresent,
-			ErrorCode:      registrationResults[index].ErrorCode,
-		}
-	}
 
-	handles := make([]uint32, 0, len(items))
-	positions := make([]int, 0, len(items))
-	values := make([]variant, 0, len(items))
-	for index := range items {
-		if !registered[index] {
+	handles := make([]uint32, 0, len(itemIDs))
+	positions := make([]int, 0, len(itemIDs))
+	values := make([]variant, 0, len(itemIDs))
+	for offset, index := range registrationPositions {
+		registrationResult := registrationResults[offset]
+		results[index].HRESULT = registrationResult.HRESULT
+		results[index].HRESULTPresent = registrationResult.HRESULTPresent
+		results[index].ErrorCode = registrationResult.ErrorCode
+		if !registered[offset] {
 			continue
 		}
-		if registrations[index].CanonicalType != items[index].VarType {
+		if registrations[offset].CanonicalType != items[index].VarType {
 			results[index].ErrorCode = string(CodeTypeMismatch)
 			continue
 		}
@@ -50,7 +56,7 @@ func (session *daThreadSession) writeValues(ctx context.Context, items []WriteIt
 			}
 			return nil, encodeErr
 		}
-		handles = append(handles, registrations[index].ServerHandle)
+		handles = append(handles, registrations[offset].ServerHandle)
 		positions = append(positions, index)
 		values = append(values, encoded)
 	}

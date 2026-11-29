@@ -476,6 +476,7 @@ func (s *AddressSpace) attachItemProperties(itemID opcda.DAItemID, available []o
 	item.propertyNodeIDs = make([]NodeID, 0, len(properties))
 	hasProperty := NumericNodeID(0, NodeIDHasProperty)
 	for _, property := range properties {
+		property.populationGeneration = generation
 		item.propertyNodeIDs = append(item.propertyNodeIDs, property.ID)
 		addForward(&item, hasProperty, property)
 		addInverse(property, hasProperty, &item)

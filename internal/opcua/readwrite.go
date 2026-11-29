@@ -885,6 +885,10 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 			results[index] = StatusBadNotWritable
 			continue
 		}
+		if propertyItem && node.populationGeneration != connectionGeneration {
+			results[index] = StatusBadNotConnected
+			continue
+		}
 		if kind != NodeKindItem && !propertyItem {
 			results[index] = StatusBadAttributeIDInvalid
 			continue
@@ -897,6 +901,9 @@ func (s *DataAccessService) Write(ctx context.Context, request WriteRequest, now
 		if !ok {
 			results[index] = StatusBadTypeMismatch
 			continue
+		}
+		if propertyItem {
+			item.RequiredConnectionGeneration = connectionGeneration
 		}
 		items = append(items, item)
 		positions = append(positions, index)
@@ -937,6 +944,10 @@ func (s *DataAccessService) writeToSource(ctx context.Context, items []opcda.Wri
 		result := sourceResults[offset]
 		if result.HRESULTPresent && result.HRESULT.Failed() {
 			results[index] = StatusCodeForWriteError(result.HRESULT)
+			continue
+		}
+		if result.ErrorCode == string(opcda.CodeRuntimeUnavailable) {
+			results[index] = StatusBadNotConnected
 			continue
 		}
 		if result.ErrorCode != "" {

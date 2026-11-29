@@ -58,8 +58,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #308 head `3248f05b8e3d0bc6285617cb6a6822715b1347a2`, checked out as PR merge `4357bae`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083543/job/141259217409), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083543/job/141259217114) |
-| PR #308 and main CI | PR head above and main `b7b033f1ab02e86504e00701c70c59d48c8e041f`. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed for each revision, including the native Windows COM reentry tests. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083208), [main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235438526) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #309 head `2929e5655412da49a1570d19e065a07a6579148a`, checked out as PR merge `f2abf15`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, undecoded `VT_DATE` sample metadata, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46235750428/job/141261429045), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46235750428/job/141261429303) |
+| PR #309 CI | PR head above. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the native Windows callback sample regression. [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235750463) |
 
 ### Graybox on the Windows laptop
 
@@ -1266,6 +1266,13 @@ regression checks exact timestamp retention with `S_FALSE`. The gRPC
 streaming and MCP Read tests exercise their client-facing encodings.
 [OPC UA timestamp mapping](https://reference.opcfoundation.org/specs/OPC-10000-8/a-3-2-4)
 
+On 2026-11-29 KST, both Windows jobs emitted `HTTP_DA_UNDECODED_SAMPLE_PASS`,
+`GRPC_DA_UNDECODED_SAMPLE_PASS`, and `OPCUA_DA_UNDECODED_SAMPLE_PASS`.
+The first fixture run failed the fixed timestamp expectation because the
+fixture updates the timestamp during a device Read. The corrected run checked
+the timestamp against that Read's window. [Initial run](https://github.com/jiind/opcda-access-adapter/actions/runs/46235609221)
+· [Corrected run](https://github.com/jiind/opcda-access-adapter/actions/runs/46235750428)
+
 ### Invalid cached item handles
 
 The Read and Write regression uses an IOPCSyncIO test double that rejects
@@ -1303,6 +1310,13 @@ The 386 compiler's escape report confirms that the call boundary keeps the
 subscription deadband, Browse and property outputs, and numeric SAFEARRAY
 element storage on the heap. Browse and local registration enumeration
 reset their pinned output slots before asking for another result.
+
+PR #308 head `3248f05b8e3d0bc6285617cb6a6822715b1347a2` passed both fixture
+jobs as PR merge `4357bae`. All eight CI jobs passed on the PR and on main
+`b7b033f1ab02e86504e00701c70c59d48c8e041f`.
+[Fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083543)
+· [PR CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235083208)
+· [Main CI](https://github.com/jiind/opcda-access-adapter/actions/runs/46235438526)
 
 ### DA error code result
 

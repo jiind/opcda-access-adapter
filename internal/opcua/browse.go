@@ -645,6 +645,7 @@ func (s *BrowseService) browseNode(ctx context.Context, description BrowseDescri
 			references...), typeDefinition)
 	}
 
+	const targetFields = ResultMaskBrowseName | ResultMaskDisplayName | ResultMaskTypeDefinition
 	matched := make([]ReferenceDescription, 0, len(references))
 	for _, reference := range references {
 		if !directionMatches(description.BrowseDirection, reference.IsForward) {
@@ -660,9 +661,13 @@ func (s *BrowseService) browseNode(ctx context.Context, description BrowseDescri
 			description.NodeClassMask&uint32(reference.NodeClass) == 0 {
 			continue
 		}
-		if description.ResultMask&ResultMaskTypeDefinition != 0 &&
+		if description.ResultMask&targetFields != 0 &&
 			(reference.NodeClass == NodeClassObject || reference.NodeClass == NodeClassVariable) {
+			// Another parent can discover new metadata for a shared DA
+			// item while this branch's links remain cached.
 			if target, ok := s.space.Node(reference.TargetID.NodeID); ok {
+				reference.BrowseName = target.BrowseName
+				reference.DisplayName = target.DisplayName
 				reference.TypeDefinition = ExpandedNodeID{NodeID: target.TypeDefinition}
 			}
 		}

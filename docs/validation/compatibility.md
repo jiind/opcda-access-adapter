@@ -40,6 +40,7 @@
 | OPC UA BrowseNames reported by DA discovery | [DA BrowseName result](#opc-ua-browsenames-from-da-discovery) |
 | OPC UA Browse validation before DA discovery | [Browse validation result](#opc-ua-browse-validation-before-discovery) |
 | OPC UA distinct references across Browse pages | [Browse reference result](#opc-ua-unique-da-browse-references) |
+| OPC UA Browse names for shared DA items | [Shared item name result](#opc-ua-browse-names-for-shared-da-items) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -57,8 +58,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #301 head `8805464add2c3f2f8265b0b88aa308b253fbcc5a`, checked out as PR merge `14a86a2`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, DA BrowseName checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46228050589/job/141237428983), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46228050589/job/141237428741) |
-| PR #301 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the per-description Browse regression on Windows and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46228050491) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #302 head `9f1fda9fe4d3dc73a52bc59a3c416bf8f739651e`, checked out as PR merge `33a0a9f`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, DA BrowseName and reference uniqueness checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46228674441/job/141239351913), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46228674441/job/141239352033) |
+| PR #302 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Browse pagination regression on Windows and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46228674457) |
 
 ### Graybox on the Windows laptop
 
@@ -1125,6 +1126,27 @@ The Go regression passed 100 race-detector repetitions. It also checked
 the DA type and access rights carried by a repeated item and the node
 budget at exactly three distinct targets.
 [OPC UA Part 3 §4.4.4](https://reference.opcfoundation.org/specs/OPC-10000-3/4.4.4)
+
+Both Windows jobs for PR #302 recorded `uniqueReferences=true` while checking
+three branches and eight leaves from the pinned OPC Foundation DA server.
+[Windows fixture run](https://github.com/jiind/opcda-access-adapter/actions/runs/46228674441)
+
+### OPC UA Browse names for shared DA items
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+browsed an item exposed under two branches by the same DA ItemID. The
+second branch supplied a different name for the shared node. In three
+comparisons the earlier revision returned the first branch's cached
+names while Read returned the second branch's names. New Browse requests
+on the corrected revision agreed with Read for name-only, display-only,
+and all-fields masks. The client read the same Float and discovered both
+parents. A continuation point from the first Browse retained the original
+names when used after the second discovery.
+
+Three Go tests passed 100 race-detector repetitions. The shared-item test
+counted DA Browse calls and confirmed that the cached parent needed no
+additional source query to return the current names.
+[OPC UA Part 4 §7.29](https://reference.opcfoundation.org/specs/OPC-10000-4/7.29)
 
 ### OPC UA subscription result
 

@@ -115,9 +115,11 @@ coalescing newer values rather than creating a notification history.
 | OPC UA | One Subscription maps to one group; Publish/retransmission follow the UA contract |
 | MCP | A session creates a group, drains its coalesced set, and releases it explicitly or on session end |
 
-Disconnect invalidates subscriptions and discards pending values. Reconnect
-advances the generation and restores no subscription. Resubscribe is explicit;
-a slow consumer does not terminate a DA group.
+When a DA operation reports a recognized disconnect, the runtime reports
+`disconnected` and invalidates every subscription before COM cleanup begins.
+Invalidation discards pending values. Reconnect advances the generation, and
+each client must subscribe explicitly on the new connection. Slow consumers
+continue to use their existing DA group while its connection is live.
 
 During teardown, the DA thread detaches the callback target before `Unadvise`
 and releases the group and its COM interfaces. COM may still hold a reference

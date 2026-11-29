@@ -134,7 +134,7 @@ func TestSubscribeHandoffReleasesGroupWhenCallerLeaves(t *testing.T) {
 func TestSubscribeHandoffKeepsGroupAcceptedByCaller(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	runtime := &windowsRuntime{}
+	runtime := &windowsRuntime{status: RuntimeStatus{State: RuntimeStateConnected}}
 	session := &daThreadSession{subscriptions: make(map[SubscriptionID]*daSubscription)}
 	subscription := &daSubscription{id: "sub-1-1", pending: newPendingUpdates(0)}
 	accepted := make(chan *daSubscription)

@@ -310,6 +310,9 @@ func (r *windowsRuntime) tryConnect(session *daThreadSession, reconnect bool) {
 }
 
 func (r *windowsRuntime) scheduleReconnect(session *daThreadSession) {
+	if r.degraded.Load() {
+		return
+	}
 	r.setState(RuntimeStateDisconnected)
 	delay := reconnectDelay(session.reconnectAttempt, r.config.ReconnectInitial, r.config.ReconnectMax, session.nextJitter())
 	if session.reconnectAttempt < 63 {
@@ -341,11 +344,16 @@ func (session *daThreadSession) waitDuration(now time.Time, degraded bool) time.
 }
 
 func (r *windowsRuntime) disconnect(session *daThreadSession) {
+	failure := NewAdapterError(
+		CodeSubscriptionInvalidated,
+		"OPC DA subscription was invalidated by source disconnect; explicit resubscribe is required",
+	)
+	// All groups stop delivering samples before any COM release can block.
 	for _, subscription := range session.subscriptions {
-		r.releaseSubscription(session, subscription, NewAdapterError(
-			CodeSubscriptionInvalidated,
-			"OPC DA subscription was invalidated by source disconnect; explicit resubscribe is required",
-		))
+		subscription.invalidate(failure)
+	}
+	for _, subscription := range session.subscriptions {
+		r.releaseSubscription(session, subscription, failure)
 	}
 	if session.browse != nil {
 		session.browse.release()
@@ -772,7 +780,9 @@ func (r *windowsRuntime) Unsubscribe(ctx context.Context, id SubscriptionID) err
 
 func (r *windowsRuntime) updateSubscriptionCount(count int) {
 	r.updateStatus(func(status *RuntimeStatus) {
-		status.SubscriptionCount = count
+		if status.State == RuntimeStateConnected {
+			status.SubscriptionCount = count
+		}
 	})
 }
 
@@ -841,6 +851,7 @@ func (r *windowsRuntime) handleOperationFailure(session *daThreadSession, err er
 		return
 	}
 	r.recordSourceFailure("OPC DA operation", err)
+	r.setState(RuntimeStateDisconnected)
 	r.disconnect(session)
 	r.scheduleReconnect(session)
 }
@@ -897,6 +908,10 @@ func (r *windowsRuntime) markDegraded(reason string) {
 
 func (r *windowsRuntime) setState(state RuntimeState) {
 	r.updateStatus(func(status *RuntimeStatus) {
+		if state == RuntimeStateDisconnected &&
+			(r.degraded.Load() || status.State == RuntimeStateStopping || status.State == RuntimeStateStopped) {
+			return
+		}
 		status.State = state
 		if state != RuntimeStateConnected {
 			status.Capabilities = Capabilities{Browse: "unavailable", Properties: "unavailable"}

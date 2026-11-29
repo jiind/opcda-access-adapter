@@ -1454,6 +1454,20 @@ The corrected revision passed the Windows regressions and the full OPC
 Foundation DA 2.05a fixture on 386 and amd64.
 [Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46271528210) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46271528219)
 
+### DA connection state during runtime termination
+
+The Windows tests start connection and reconnect attempts from stopping and
+stopped states. They check that the status, retry count, diagnostics, and
+reconnect schedule remain unaffected. The tests also publish a successful
+connection after stopping, stopped, and degraded transitions and check the
+retained connection generation, unavailable capabilities, and source
+diagnostic. Shutdown and a late watchdog result preserve stopped status.
+
+Before the correction, both architectures changed the terminal state and
+scheduled retries. Shutdown and late watchdog notification also overwrote
+stopped status.
+[Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46272345906)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

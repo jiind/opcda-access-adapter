@@ -65,3 +65,28 @@ func TestStoppedRuntimeKeepsItsStateOnShutdownAndWatchdog(t *testing.T) {
 		t.Errorf("late watchdog changed the stopped runtime to %s", state)
 	}
 }
+
+func TestCompletedConnectionKeepsTerminalRuntimeState(t *testing.T) {
+	for _, state := range []RuntimeState{RuntimeStateStopping, RuntimeStateStopped, RuntimeStateDegraded} {
+		t.Run(string(state), func(t *testing.T) {
+			daRuntime := &windowsRuntime{
+				status: RuntimeStatus{
+					State: state, ConnectionGeneration: 3,
+					LastSourceError:    SourceDiagnostic{Operation: "fixture failure", HRESULT: rpcEDisconnected, HRESULTPresent: true},
+					LastSourceErrorSet: true,
+				},
+			}
+			if state == RuntimeStateDegraded {
+				daRuntime.markDegraded("fixture watchdog expired")
+			}
+			session := &daThreadSession{lastGeneration: 3, browseCapability: "supported", subscribeCapability: "supported"}
+			session.beginConnectionGeneration(1)
+			daRuntime.publishConnected(session)
+			status := daRuntime.Status(context.Background())
+			if status.State != state || status.ConnectionGeneration != 3 || status.Capabilities.Read || status.Capabilities.Subscribe ||
+				!status.LastSourceErrorSet || status.LastSourceError.HRESULT != rpcEDisconnected {
+				t.Errorf("completed connection changed terminal status to %+v", status)
+			}
+		})
+	}
+}

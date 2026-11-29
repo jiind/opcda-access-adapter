@@ -294,16 +294,13 @@ func (session *daThreadSession) beginConnectionGeneration(maxRegisteredItems int
 }
 
 func (r *windowsRuntime) tryConnect(session *daThreadSession, reconnect bool) {
-	if r.degraded.Load() {
-		return
-	}
+	state := RuntimeStateConnecting
 	if reconnect {
-		r.updateStatus(func(status *RuntimeStatus) {
-			status.State = RuntimeStateReconnecting
-			status.ReconnectCount++
-		})
-	} else {
-		r.setState(RuntimeStateConnecting)
+		state = RuntimeStateReconnecting
+	}
+	if !r.setState(state) {
+		session.reconnectAt = time.Time{}
+		return
 	}
 	finishWatchdog := r.beginCOMWatchdog("OPC DA connect")
 	err := r.connect(session)
@@ -317,7 +314,14 @@ func (r *windowsRuntime) tryConnect(session *daThreadSession, reconnect bool) {
 		r.scheduleReconnect(session)
 		return
 	}
+	r.publishConnected(session)
+}
+
+func (r *windowsRuntime) publishConnected(session *daThreadSession) {
 	r.updateStatus(func(status *RuntimeStatus) {
+		if !r.allowsConnection(status.State) {
+			return
+		}
 		status.State = RuntimeStateConnected
 		status.ConnectionGeneration = session.generation
 		status.Capabilities = Capabilities{
@@ -334,10 +338,9 @@ func (r *windowsRuntime) tryConnect(session *daThreadSession, reconnect bool) {
 }
 
 func (r *windowsRuntime) scheduleReconnect(session *daThreadSession) {
-	if r.degraded.Load() {
+	if !r.setState(RuntimeStateDisconnected) {
 		return
 	}
-	r.setState(RuntimeStateDisconnected)
 	delay := reconnectDelay(session.reconnectAttempt, r.config.ReconnectInitial, r.config.ReconnectMax, session.nextJitter())
 	if session.reconnectAttempt < 63 {
 		session.reconnectAttempt++
@@ -932,8 +935,11 @@ func (r *windowsRuntime) beginCOMWatchdog(operation string) func() {
 }
 
 func (r *windowsRuntime) markDegraded(reason string) {
-	r.degraded.Store(true)
 	r.updateStatus(func(status *RuntimeStatus) {
+		if status.State == RuntimeStateStopped {
+			return
+		}
+		r.degraded.Store(true)
 		status.State = RuntimeStateDegraded
 		status.Capabilities = Capabilities{Browse: "unavailable", Properties: "unavailable"}
 		status.SubscriptionCount = 0
@@ -942,18 +948,32 @@ func (r *windowsRuntime) markDegraded(reason string) {
 	r.invalidateLiveSubscriptions(NewAdapterError(CodeSubscriptionInvalidated, "OPC DA runtime is degraded; process restart is required"))
 }
 
-func (r *windowsRuntime) setState(state RuntimeState) {
-	r.updateStatus(func(status *RuntimeStatus) {
-		if state == RuntimeStateDisconnected &&
-			(r.degraded.Load() || status.State == RuntimeStateStopping || status.State == RuntimeStateStopped) {
-			return
+func (r *windowsRuntime) allowsConnection(state RuntimeState) bool {
+	return !r.degraded.Load() && state != RuntimeStateDegraded &&
+		state != RuntimeStateStopping && state != RuntimeStateStopped
+}
+
+func (r *windowsRuntime) setState(state RuntimeState) bool {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	if r.status.State == RuntimeStateStopped {
+		return false
+	}
+	switch state {
+	case RuntimeStateConnecting, RuntimeStateReconnecting, RuntimeStateDisconnected:
+		if !r.allowsConnection(r.status.State) {
+			return false
 		}
-		status.State = state
-		if state != RuntimeStateConnected {
-			status.Capabilities = Capabilities{Browse: "unavailable", Properties: "unavailable"}
-			status.SubscriptionCount = 0
-		}
-	})
+	}
+	r.status.State = state
+	if state == RuntimeStateReconnecting {
+		r.status.ReconnectCount++
+	}
+	if state != RuntimeStateConnected {
+		r.status.Capabilities = Capabilities{Browse: "unavailable", Properties: "unavailable"}
+		r.status.SubscriptionCount = 0
+	}
+	return true
 }
 
 func (r *windowsRuntime) updateQueueDepth() {

@@ -89,30 +89,17 @@ message.
 
 ## `maxAge` on a Read
 
-OPC 10000-4 Table 47 gives `maxAge` three rules, and the adapter meets two of
-them exactly.
+Read validates `maxAge` at the UA service boundary. A negative value returns
+`Bad_MaxAgeInvalid` (`0x80700000`) before any DA call.
+[OPC UA Part 4, Table 48](https://reference.opcfoundation.org/specs/OPC-10000-4/5.11.2.3)
 
-**Negative values are invalid**, and a negative `maxAge` is refused with
-`Bad_InvalidArgument` rather than treated as zero.
-
-**A `maxAge` of 0 "shall attempt to read a new value from the data source"**,
-which is what every Read here does.
-
-**A `maxAge` of max Int32 or greater "shall attempt to get a cached value"**, and
-this adapter reads from the device anyway. It has no cache to offer: its DA group
-is created inactive, so the source maintains nothing for it, and design §16.2
-makes `device` the v0 default "for correctness". Serving that rule would mean
-activating the group, which makes the source push updates for every item ever
-read — load an operator did not ask for.
-
-Nothing is misreported by this. `maxAge` bounds how **stale** a value may be, and
-a value read now is within any bound. The client receives something fresher than
-it asked for, and the source does more work than it needed to.
-
-This is a v0 choice and not a closed question. §16.2 permits representing the DA
-`cache` source and says that exposing it later "within scope" — what INV-6
-forbids is a persistent value store, which is a different thing from the source's
-own cache. A later version that exposed `cache` could meet this rule as written.
+The adapter uses Device Read for DA values across nonnegative `maxAge` values,
+including zero and the signed 32-bit maximum. Part 4 describes a cache preference
+at the signed 32-bit maximum. Part 8 specifies Device Read for DA 2.05a, where
+`maxAge` has no effect on source selection. The adapter uses an inactive DA
+group for these reads, following design §16.2.
+[OPC UA Part 4, Table 47](https://reference.opcfoundation.org/specs/OPC-10000-4/5.11.2.2),
+[OPC UA Part 8, A.3.3](https://reference.opcfoundation.org/specs/OPC-10000-8/full)
 
 ## Timestamps
 

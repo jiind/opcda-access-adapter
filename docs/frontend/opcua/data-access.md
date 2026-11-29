@@ -23,8 +23,10 @@ suits their source should not have to find them scattered through the document.
 | OPC 10000-4 5.14.1.1 | on lifetime expiry the server "shall issue a StatusChangeNotification notificationMessage with the status code Bad_Timeout" | the subscription is deleted and its DA group released, but no notification is sent: expiry happens precisely because no Publish request was available to carry one |
 | OPC 10000-4 5.7.2.1 | subscriptions survive a session the server terminated, so they can be transferred | they are deleted with the session, because TransferSubscriptions is not implemented and a subscription nothing can reach would hold a DA group open indefinitely |
 | OPC 10000-4 5.13.2.1 | "if the access rights change to read rights, the Server shall start sending data for the MonitoredItem" | access rights are learned once and never revised, so an item that becomes readable stays silent until it is created again. The half of the clause that matters more — the create succeeding, with the status delivered through Publish — is met |
-| OPC 10000-4 Table 47 | a `maxAge` of max Int32 or greater "shall attempt to get a cached value" | every Read goes to the device. The DA group is created inactive, so the source keeps no cache for it, and design §16.2 makes device the v0 default "for correctness". A fresh value satisfies any staleness bound a client can ask for, so the cost is source load and never correctness. §16.2 permits exposing the DA cache source later, so this is a v0 choice rather than a closed question |
 | 5.4 | a DataItem is never "defined by itself" | an item addressed without being browsed has no parent, because the adapter does not know where it sits in the source's hierarchy and inventing a place would point clients at the wrong one |
+
+DA 2.05a value reads use Device Read across valid `maxAge` values.
+[Read maxAge](address-space.md#maxage-on-a-read)
 
 `scripts/spec-check/check.py` carries the Table A.3 row as a recorded deviation:
 it is still checked, against the value written here rather than the table's, so

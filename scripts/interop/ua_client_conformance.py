@@ -119,6 +119,28 @@ async def main():
             check(f"{item} decodes as {vtype.name}", ok,
                   f"{dv.StatusCode} {dv.Value.VariantType} {dv.Value.Value!r}")
 
+        age_read = ua.ReadParameters(
+            MaxAge=-1.0,
+            TimestampsToReturn=ua.TimestampsToReturn.Source,
+            NodesToRead=[ua.ReadValueId(NodeId=nid("Types.Float"), AttributeId=ua.AttributeIds.Value)],
+        )
+        age_status = ua.StatusCodes.Good
+        try:
+            await c.uaclient.read(age_read)
+        except ua.UaStatusCodeError as error:
+            age_status = error.code
+        check("negative maxAge returns Bad_MaxAgeInvalid",
+              age_status == ua.StatusCodes.BadMaxAgeInvalid, f"0x{age_status:08X}")
+
+        for age in (0.0, float((1 << 31) - 1)):
+            age_read.MaxAge = age
+            results = await c.uaclient.read(age_read)
+            check(f"maxAge={age:.0f} returns a Good Float with a source timestamp",
+                  len(results) == 1 and results[0].StatusCode.is_good()
+                  and results[0].Value is not None
+                  and results[0].Value.VariantType == ua.VariantType.Float
+                  and results[0].SourceTimestamp is not None)
+
         # --- quality: Part 8 Table A.3 ---
         #
         # LAST_KNOWN is the one row this adapter does not take from Table A.3,

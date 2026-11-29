@@ -3,7 +3,6 @@ package opcua
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -212,42 +211,6 @@ func (p *Populator) browse(ctx context.Context, path []string, key populationKey
 	}
 	p.browsed[key.node] = populationRecord{key: key, at: now}
 	return node, nil
-}
-
-// PathForNode recovers the DA browse path a node stands for. The source folder
-// is the empty path; a branch carries its path in its identifier. An item has
-// no browse path of its own, and neither does anything outside this adapter's
-// namespace.
-func PathForNode(id NodeID) ([]string, bool) {
-	if id.Namespace != AdapterNamespaceIndex || id.Type != NodeIDTypeString {
-		return nil, false
-	}
-	if encoded, found := strings.CutPrefix(id.StringID, branchNodePrefix); found {
-		// A branch identifier may carry the ItemID the source gave it after
-		// the path. The path is what navigates, so the ItemID is trimmed here.
-		if cut := strings.Index(encoded, branchItemIDSeparator); cut >= 0 {
-			encoded = encoded[:cut]
-		}
-		if encoded == "" {
-			return nil, false
-		}
-		return splitBranchPath(encoded), true
-	}
-	return nil, false
-}
-
-func splitBranchPath(encoded string) []string {
-	segments := make([]string, 0, 4)
-	current := ""
-	for _, character := range encoded {
-		if character == '\x1f' {
-			segments = append(segments, current)
-			current = ""
-			continue
-		}
-		current += string(character)
-	}
-	return append(segments, current)
 }
 
 // Invalidate forgets what has been browsed, so the next browse of each branch

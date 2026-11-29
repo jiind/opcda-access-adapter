@@ -597,21 +597,18 @@ func (s *BrowseService) ensurePopulated(ctx context.Context, id NodeID, now time
 	if s.populator == nil {
 		return nil, nil
 	}
-	if id.Equal(s.space.SourceFolderID()) {
-		return s.populator.ensureBranch(ctx, nil, id, now)
+	node, kind := s.space.ClassifyNode(id)
+	if node != nil && node.branch != nil {
+		return s.populator.ensureBranch(ctx, node.branch.path, node.ID, now)
 	}
 	// Browsing a source variable is a client asking what it has, and OPC
 	// 10000-8 Table A.1 properties are part of that answer. They are discovered
 	// here rather than when the item node is created, so an item nobody browses
 	// costs no call to the source.
-	if node, kind := s.space.ClassifyNode(id); kind == NodeKindItem {
+	if kind == NodeKindItem {
 		return nil, s.populator.EnsureItemProperties(ctx, node.ItemID, now)
 	}
-	path, ok := PathForNode(id)
-	if !ok {
-		return nil, nil
-	}
-	return s.populator.ensureBranch(ctx, path, id, now)
+	return nil, nil
 }
 
 // statusForPopulationError keeps a CodecError's own status and maps a DA

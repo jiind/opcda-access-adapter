@@ -148,19 +148,6 @@ func DataTypeNodeID(dataType DataType) (NodeID, bool) {
 	return NumericNodeID(0, identifier), true
 }
 
-// branchPathKey renders a browse path as an index key. The separator cannot
-// appear in a DA browse name, so two different paths never collide.
-func branchPathKey(path []string) string {
-	key := ""
-	for index, segment := range path {
-		if index > 0 {
-			key += "\x1f"
-		}
-		key += segment
-	}
-	return key
-}
-
 // Reference is one reference from a node.
 type Reference struct {
 	ReferenceTypeID NodeID
@@ -339,7 +326,9 @@ const AdapterNamespaceIndex uint16 = 2
 // the same NodeID. Pending Browse results belong to the previous binding.
 type browseBranch struct {
 	id      NodeID
+	path    []string
 	pathKey string
+	itemID  opcda.DAItemID
 }
 
 // AddressSpace holds the standard nodes plus the nodes discovered from the DA
@@ -373,6 +362,7 @@ func NewAddressSpace(config AddressSpaceConfig) (*AddressSpace, error) {
 	}
 	sourceFolder := StringNodeID(AdapterNamespaceIndex, config.SourceFolderName)
 	if strings.HasPrefix(config.SourceFolderName, branchNodePrefix) ||
+		strings.HasPrefix(config.SourceFolderName, branchPathNodePrefix) ||
 		strings.HasPrefix(config.SourceFolderName, itemNodePrefix) ||
 		strings.HasPrefix(config.SourceFolderName, propertyNodePrefix) ||
 		strings.HasPrefix(config.SourceFolderName, otherPropertyNodePrefix) {
@@ -581,7 +571,20 @@ func addInverse(from *Node, referenceType NodeID, to *Node) {
 func (s *AddressSpace) Node(id NodeID) (*Node, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	node, ok := s.nodes[nodeKey(id)]
+	if node, ok := s.nodes[nodeKey(id)]; ok {
+		return node, true
+	}
+	// Accept the old branch identifier for the same reported path and
+	// ItemID. Resolving an alias does not populate a branch.
+	path, itemID := legacyBranchIdentifierParts(id)
+	if len(path) == 0 {
+		return nil, false
+	}
+	branch := s.branches[branchPathKey(path)]
+	if branch == nil || branch.itemID != itemID {
+		return nil, false
+	}
+	node, ok := s.nodes[nodeKey(branch.id)]
 	return node, ok
 }
 
@@ -592,62 +595,6 @@ func (s *AddressSpace) VariableItemID(id NodeID) (opcda.DAItemID, bool) {
 		return "", false
 	}
 	return node.ItemID, true
-}
-
-const branchNodePrefix = "branch:"
-
-// branchItemIDSeparator ends a branch identifier's navigation path and begins
-// the ItemID the source gave it. Neither a browse name nor an ItemID can
-// contain it.
-const branchItemIDSeparator = "\x1e"
-
-// BranchNodeID is the node identifier for a DA branch.
-//
-// It carries the navigation path, because Browse is path-based and the path is
-// how the branch is reached again. A.3.1.2 also requires "the ItemId obtained
-// using the GetItemID" to be part of a branch's NodeId, so when the source
-// names the branch that ItemID is appended.
-//
-// A.3.1.5 sanctions exactly this shape -- a NodeId that "include[s] both the
-// COM DA ItemID and the Item name" -- and names the trade-off it carries: "the
-// NodeId will not represent the ItemId". That is knowingly accepted, because
-// the path has to survive for navigation.
-//
-// This is not the reconstruction design §35.2 forbids. That rule is about
-// guessing an ItemID from a path and a delimiter; this is the source stating
-// one. A source that will not name a branch leaves the path alone.
-func BranchNodeID(path []string, itemID *opcda.DAItemID) NodeID {
-	if len(path) == 0 {
-		return NodeID{}
-	}
-	encoded := branchNodePrefix
-	for index, segment := range path {
-		if index > 0 {
-			encoded += "\x1f"
-		}
-		encoded += segment
-	}
-	if itemID != nil && *itemID != "" {
-		encoded += branchItemIDSeparator + string(*itemID)
-	}
-	return StringNodeID(AdapterNamespaceIndex, encoded)
-}
-
-// BranchItemIDForNode recovers the ItemID a source gave a branch, when it gave
-// one.
-func BranchItemIDForNode(id NodeID) (opcda.DAItemID, bool) {
-	if id.Namespace != AdapterNamespaceIndex || id.Type != NodeIDTypeString {
-		return "", false
-	}
-	rest, found := strings.CutPrefix(id.StringID, branchNodePrefix)
-	if !found {
-		return "", false
-	}
-	_, itemID, found := strings.Cut(rest, branchItemIDSeparator)
-	if !found || itemID == "" {
-		return "", false
-	}
-	return opcda.DAItemID(itemID), true
 }
 
 // itemNodePrefix marks a node identifier as naming a DA item, so an item and a
@@ -817,7 +764,10 @@ func (s *AddressSpace) populateBranch(path []string, expected *browseBranch, ent
 			childPath := append(append([]string(nil), path...), entry.Name)
 			pathKey := branchPathKey(childPath)
 			if child.branch == nil {
-				child.branch = &browseBranch{id: id, pathKey: pathKey}
+				child.branch = &browseBranch{id: id, path: childPath, pathKey: pathKey}
+				if entry.ItemID != nil {
+					child.branch.itemID = *entry.ItemID
+				}
 			}
 			s.branches[pathKey] = child.branch
 		}

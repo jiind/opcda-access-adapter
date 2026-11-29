@@ -2,7 +2,7 @@ package opcua
 
 import (
 	"context"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
@@ -66,7 +66,7 @@ func TestABranchIdentifierNeedsMoreThanItsPrefix(t *testing.T) {
 		isBranch   bool
 	}{
 		{"branch:Channel1", []string{"Channel1"}, true},
-		{"branch:Channel1/Device1", []string{"Channel1", "Device1"}, true},
+		{"branch:Channel1/Device1", []string{"Channel1/Device1"}, true},
 		// The prefix and nothing else.
 		{"branch:", nil, false},
 		// Shorter than the prefix, which is what the length test is for.
@@ -83,7 +83,7 @@ func TestABranchIdentifierNeedsMoreThanItsPrefix(t *testing.T) {
 			if !testCase.isBranch {
 				return
 			}
-			if strings.Join(path, "/") != strings.Join(testCase.path, "/") {
+			if !slices.Equal(path, testCase.path) {
 				t.Errorf("path = %v, want %v", path, testCase.path)
 			}
 		})

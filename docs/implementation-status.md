@@ -281,6 +281,12 @@ starts with a DA node identifier prefix. Its configured BrowseName and
 the source's item, branch, and property NodeIDs remain independently usable.
 [Source folder result](validation/compatibility.md#opc-ua-source-folder-identity)
 
+OPC UA branch identifiers encode the exact path segments and source ItemID
+without Unicode control characters. A long identity uses a bounded digest
+and resolves through the active branch. Earlier branch identifiers are
+accepted for branches with a matching path and ItemID.
+[Branch identifier result](validation/compatibility.md#opc-ua-branch-identifier-encoding)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

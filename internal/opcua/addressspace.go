@@ -649,7 +649,7 @@ func (s *AddressSpace) ResolveVariable(id NodeID, maxNodes int) (*Node, bool) {
 	node := &Node{
 		ID:          id,
 		Class:       NodeClassVariable,
-		BrowseName:  QualifiedName{Namespace: AdapterNamespaceIndex, Name: string(itemID)},
+		BrowseName:  directItemBrowseName(itemID),
 		DisplayName: LocalizedText{Text: string(itemID)},
 		// DataItemType is the floor Annex A.3.1.3 sets. An item whose properties
 		// nobody has asked for yet is not known to be analog or discrete, but it

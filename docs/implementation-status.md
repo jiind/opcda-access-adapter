@@ -297,6 +297,11 @@ characters. Direct Read and Browse resolve the same variable. Source calls
 use the exact ItemID and obtain access rights from the active connection.
 [Item identifier result](validation/compatibility.md#opc-ua-item-identifier-encoding)
 
+An OPC UA item addressed directly has a bounded initial BrowseName and uses
+its exact DA ItemID as DisplayName. Browse attaches the source's name to the
+same variable when it discovers the item.
+[Direct BrowseName result](validation/compatibility.md#opc-ua-browsename-before-source-discovery)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

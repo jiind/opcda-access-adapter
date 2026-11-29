@@ -34,6 +34,7 @@
 | OPC UA nested and long branch identifiers | [Branch identifier result](#opc-ua-branch-identifier-encoding) |
 | OPC UA property identifiers and exact owner lookup | [Property identifier result](#opc-ua-property-identifier-encoding) |
 | OPC UA item identifiers and direct Read | [Item identifier result](#opc-ua-item-identifier-encoding) |
+| OPC UA BrowseName before source discovery | [Direct BrowseName result](#opc-ua-browsename-before-source-discovery) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -51,8 +52,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #295 head `04ba784210878b9bb9ae829ce978945433d76f66`, checked out as PR merge `cfc1623`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, analog property identifier compatibility and deadband, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46213317584/job/141191659998), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46213317584/job/141191659837) |
-| PR #295 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46213317587) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #296 head `7783c505d0b2c7e150891c05efcea2fcb03e2e10`, checked out as PR merge `2f5867f`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA branch and item identifier bounds, analog property checks, session recovery, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46213804295/job/141193163234), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46213804295/job/141193163025) |
+| PR #296 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46213804329) |
 
 ### Graybox on the Windows laptop
 
@@ -1018,6 +1019,21 @@ The Go tests checked direct lookup, node reuse, property discovery, source
 folder identity, and rejection of stale access rights after DA reconnect.
 The two identifier tests and the existing access-rights test passed
 100 repetitions under the race detector.
+
+### OPC UA BrowseName before source discovery
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+read two known items before browsing them on a scripted DA source. At
+revision `b27117c`, one initial BrowseName contained a Unicode control
+character and the other exceeded 512 characters. All three comparisons
+found both names within the QualifiedName bounds after the correction.
+The test also verified exact initial DisplayName text, typed Read and
+the same NodeID with the DA-supplied name after Browse.
+
+A Go regression covered both Unicode control sets, 512 and 513 Unicode
+characters, exact DA ItemID lookup, and the source name after Browse. It
+and the existing item-identity tests passed 100 race-detector repetitions.
+[OPC UA Part 3 §8.3](https://reference.opcfoundation.org/specs/OPC-10000-3/8.3)
 
 ### OPC UA subscription result
 

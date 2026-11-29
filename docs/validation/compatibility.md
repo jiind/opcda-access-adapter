@@ -1450,6 +1450,10 @@ Before the correction, all five callers were still waiting after stop on
 both architectures.
 [Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46271323211)
 
+The corrected revision passed the Windows regressions and the full OPC
+Foundation DA 2.05a fixture on 386 and amd64.
+[Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46271528210) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46271528219)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

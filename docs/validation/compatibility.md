@@ -31,6 +31,7 @@
 | OPC UA Write through a property after reconnect | [Property Write result](#opc-ua-property-write-after-a-da-connection-change) |
 | DA property requests queued across disconnect | [Property availability checks](#da-property-calls-during-disconnect) |
 | OPC UA source folder names that overlap DA NodeIDs | [Source folder result](#opc-ua-source-folder-identity) |
+| OPC UA nested and long branch identifiers | [Branch identifier result](#opc-ua-branch-identifier-encoding) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
 | gRPC recovery within one client connection | [Stream recovery result](#grpc-recovery-within-one-client-connection) |
 | Independent UA clients | [Client results](#third-party-opc-ua-client-interoperability) |
@@ -48,8 +49,8 @@ artifact hashes.
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #292 head `8b047a919cf9bb44f3ab345b990393cb9bc0b168`, checked out as PR merge `af00e56`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46211571994/job/141186252167), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46211571994/job/141186251939) |
-| PR #292 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows property availability regressions and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46211571995) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #293 head `62b4699b44e7f4966372cc7d27b6ce9fd4abe603`, checked out as PR merge `5f7dc21`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed the four frontend checks, OPC UA analog deadband, asyncua reactivation, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46211990024/job/141187536088), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46211990024/job/141187536291) |
+| PR #293 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the Windows unit tests and the three independent OPC UA client suites. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46211990044) |
 
 ### Graybox on the Windows laptop
 
@@ -963,6 +964,23 @@ read a Float from the source item, and read `Object` as the folder's NodeClass.
 The Go regressions verify exact ItemID resolution, nested branch discovery,
 both kinds of property identifiers, and the string NodeID used for an
 ordinary source folder name. All passed 100 repetitions under the race detector.
+
+### OPC UA branch identifier encoding
+
+On 2026-11-29 KST, asyncua 2.0.1 with Python 3.15.2 on macOS arm64
+browsed a scripted DA hierarchy with named branches and a ten-level path.
+In three comparisons, revision `e22ae32` published Unicode control
+characters in branch NodeIDs and exceeded the UA length limit for deep
+branches. The corrected adapter published control-free branch NodeIDs of
+at most 4,096 characters and delivered the exact named-branch ItemIDs in
+those NodeIDs. The client followed the deep path, browsed through an
+earlier branch NodeID, and read a Float through the nested hierarchy.
+The probe printed flags and statuses.
+
+The Go regressions cover exact path segments and ItemIDs, long identifiers,
+and retirement of an earlier identifier when a branch's ItemID changes.
+All three passed 100 repetitions under the race detector.
+[OPC UA Part 3 §8.2.4](https://reference.opcfoundation.org/specs/OPC-10000-3/8.2.4)
 
 ### OPC UA subscription result
 

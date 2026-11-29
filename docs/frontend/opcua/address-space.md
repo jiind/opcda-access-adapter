@@ -128,6 +128,17 @@ are:
   such as `ns=2` as persistent identity;
 - names are never tidied — no case changes, no replacing `.` or spaces with `_`.
 
+Short unnamed branches with a single printable path segment use
+`branch:<name>`. Other branches use `branch-path:` with individually escaped
+path segments and the source's `GetItemID` result when supplied. When the
+combined encoding exceeds 4,096 characters, the identifier uses a stable
+digest of the path and ItemID and includes the escaped ItemID if it fits.
+Browse resolves the exact path from the active branch in the address space.
+Earlier branch identifiers remain usable while their path and ItemID match
+the active branch.
+[OPC UA Part 3 §8.2.4](https://reference.opcfoundation.org/specs/OPC-10000-3/8.2.4)
+· [OPC UA Part 8 §A.3.1](https://reference.opcfoundation.org/specs/OPC-10000-8/a-3-1)
+
 ## The namespace table's reserved entries
 
 OPC 10000-5 8.3.2 fixes the first two entries: "index 0 is reserved for the OPC
@@ -219,9 +230,9 @@ from the AttributeIds table and OPC 10000-3.
 
 The source folder uses the configured name for its BrowseName and DisplayName
 in the adapter namespace. Ordinary names also provide the folder's string
-NodeID. Names beginning with `branch:`, `item:`, `property:`, or `daproperty:`
-use numeric NodeID `1` in the adapter namespace, leaving the generated string
-identifiers available for the DA nodes.
+NodeID. Names beginning with `branch:`, `branch-path:`, `item:`,
+`property:`, or `daproperty:` use numeric NodeID `1` in the adapter namespace,
+leaving the generated string identifiers available for the DA nodes.
 
 ### The standard Server object
 

@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jiind/opcda-access-adapter/internal/opcua"
 	"github.com/jiind/opcda-access-adapter/internal/validation/fixture"
@@ -1704,11 +1706,16 @@ func (c *client) validateAddressSpaceStructure(token opcua.ChannelSecurityToken,
 							reference.ReferenceTypeID)
 					}
 					branches++
+					id := reference.NodeID.NodeID
+					if id.Type == opcua.NodeIDTypeString &&
+						(utf8.RuneCountInString(id.StringID) > 4096 || strings.ContainsFunc(id.StringID, unicode.IsControl)) {
+						return fmt.Errorf("a DA branch returned a string NodeID outside the UA identifier bounds")
+					}
 					// A.3.1.2: the ItemId from GetItemID is part of a branch's
 					// NodeId. Whether the source names a branch is its own
 					// decision, so this is counted rather than required -- the
 					// DA-side call has no unit test and this is where it shows.
-					if strings.Contains(reference.NodeID.NodeID.StringID, "\x1e") {
+					if _, ok := opcua.BranchItemIDForNode(id); ok {
 						named++
 					}
 					next = append(next, reference.NodeID.NodeID)

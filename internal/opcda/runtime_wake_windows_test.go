@@ -9,7 +9,7 @@ import (
 )
 
 func TestStoppedDAThreadRetiresWakeEvent(t *testing.T) {
-	fixture, err := New(Config{})
+	fixture, err := New(Config{Limits: DefaultLimits()})
 	if err != nil {
 		t.Fatal(err)
 	}

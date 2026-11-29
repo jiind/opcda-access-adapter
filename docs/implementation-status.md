@@ -122,6 +122,12 @@ return. Queued requests that were never dispatched report
 `RUNTIME_UNAVAILABLE`. A completed DA response remains available to its caller.
 [Runtime stop response regression](validation/compatibility.md#da-command-responses-after-runtime-stop)
 
+An initial connection or reconnect checks the runtime state before it starts
+and again before it publishes connected capabilities. An attempt already in
+progress preserves a concurrent shutdown or watchdog state. Late watchdog
+notification preserves the final stopped state.
+[Connection state regression](validation/compatibility.md#da-connection-state-during-runtime-termination)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

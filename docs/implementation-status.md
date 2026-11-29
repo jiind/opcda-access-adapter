@@ -271,6 +271,11 @@ connection. A stale property mapping returns `Bad_NotConnected`, including
 when the connection changes before a queued Write reaches the DA thread.
 [Property Write result](validation/compatibility.md#opc-ua-property-write-after-a-da-connection-change)
 
+DA property calls report `RUNTIME_UNAVAILABLE` if a queued request reaches
+a disconnected session. A confirmed absence of `IOPCItemProperties` returns
+`PROPERTIES_UNSUPPORTED`.
+[Property availability checks](validation/compatibility.md#da-property-calls-during-disconnect)
+
 The DA core, gRPC, and OPC UA require percent deadbands in the numeric range
 from 0 through 100. The staged analog fixture passed on Windows 386 and amd64
 with EURange discovery, filter refusal, source notification suppression and

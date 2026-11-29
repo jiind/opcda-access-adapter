@@ -69,18 +69,38 @@ func TestItemPropertyRequestsAreBoundedBeforeReachingTheSource(t *testing.T) {
 	}
 }
 
-// A source with no IOPCItemProperties answers PROPERTIES_UNSUPPORTED on both
-// paths. It is a capability, not a failure: the source is working correctly.
+// Property operations report PROPERTIES_UNSUPPORTED when the source explicitly
+// lacks IOPCItemProperties.
 func TestASourceWithoutItemPropertiesAnswersUnsupported(t *testing.T) {
-	session := &daThreadSession{}
-	if _, err := session.queryAvailableProperties("Test/Float", DefaultLimits()); !hasCode(err, CodePropertiesUnsupported) {
+	session := &daThreadSession{propertiesCapability: "unsupported"}
+	limits := DefaultLimits()
+	if _, err := session.queryAvailableProperties("Test/Float", limits); !hasCode(err, CodePropertiesUnsupported) {
 		t.Fatalf("discovery err = %v", err)
 	}
-	_, err := session.getItemProperties(
-		ItemPropertiesRequest{ItemID: "Test/Float", Properties: []PropertyID{PropertyEUUnits}},
-		DefaultLimits())
-	if !hasCode(err, CodePropertiesUnsupported) {
+	request := ItemPropertiesRequest{ItemID: "Test/Float", Properties: []PropertyID{PropertyEUUnits}}
+	if _, err := session.getItemProperties(request, limits); !hasCode(err, CodePropertiesUnsupported) {
 		t.Fatalf("read err = %v", err)
+	}
+	if _, err := session.lookupItemIDs(request, limits); !hasCode(err, CodePropertiesUnsupported) {
+		t.Fatalf("property ItemID lookup err = %v", err)
+	}
+}
+
+func TestDisconnectedSessionRefusesPropertyDiscoveryAndReads(t *testing.T) {
+	// A queued command can reach the DA thread after a preceding operation
+	// disconnected the session and released both interface pointers.
+	session := &daThreadSession{propertiesCapability: "unsupported"}
+	session.disconnect()
+	limits := DefaultLimits()
+	if _, err := session.queryAvailableProperties("Test/Float", limits); !hasCode(err, CodeRuntimeUnavailable) {
+		t.Fatalf("discovery err = %v, want RUNTIME_UNAVAILABLE", err)
+	}
+	request := ItemPropertiesRequest{ItemID: "Test/Float", Properties: []PropertyID{PropertyEUUnits}}
+	if _, err := session.getItemProperties(request, limits); !hasCode(err, CodeRuntimeUnavailable) {
+		t.Fatalf("property read err = %v, want RUNTIME_UNAVAILABLE", err)
+	}
+	if _, err := session.lookupItemIDs(request, limits); !hasCode(err, CodeRuntimeUnavailable) {
+		t.Fatalf("property ItemID lookup err = %v, want RUNTIME_UNAVAILABLE", err)
 	}
 }
 

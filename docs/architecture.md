@@ -67,6 +67,14 @@ its path on that thread. Read and Write use registered handles. The bounded
 handle cache contains protocol metadata scoped to a connection generation,
 not process-value history.
 
+When a Read or Write item returns `OPC_E_INVALIDHANDLE`, the runtime drops
+that item's matching registration and returns the exact HRESULT. A later
+explicit request can register the same ItemID again.
+
+AddItems, Read, and Write pin the request buffers and output addresses
+they pass through the Windows syscall ABI. A reentrant Go callback can
+grow the stack while COM holds those addresses.
+
 Frontend cancellation does not safely interrupt an in-flight COM call. A call
 may complete after the client stops waiting. A permanently blocked call causes
 degraded state and fail-fast behavior; recovery requires process restart.

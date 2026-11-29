@@ -125,6 +125,13 @@ type opcItemState struct {
 	Value        variant
 }
 
+// COM can reenter Go while the call is in progress. Pin these slots before
+// passing their addresses through the Windows syscall ABI.
+type comItemOutputs struct {
+	values unsafe.Pointer
+	errors unsafe.Pointer
+}
+
 func addDAGroup(server *iopcServer) (uint32, *iopcItemMgt, error) {
 	groupName, err := syscall.UTF16PtrFromString("opcda-access-adapter-v0")
 	if err != nil {
@@ -302,18 +309,23 @@ func (session *daThreadSession) addItems(itemIDs []DAItemID) ([]registrationAtte
 		}
 	}
 
-	var resultPointer, errorPointer unsafe.Pointer
+	var outputs comItemOutputs
+	var pin runtime.Pinner
+	pin.Pin(&definitions[0])
+	pin.Pin(&outputs)
+	defer pin.Unpin()
 	result, _, _ := syscall.SyscallN(
 		session.itemMgt.VTable.AddItems,
 		uintptr(unsafe.Pointer(session.itemMgt)),
 		uintptr(len(definitions)),
 		uintptr(unsafe.Pointer(&definitions[0])),
-		uintptr(unsafe.Pointer(&resultPointer)),
-		uintptr(unsafe.Pointer(&errorPointer)),
+		uintptr(unsafe.Pointer(&outputs.values)),
+		uintptr(unsafe.Pointer(&outputs.errors)),
 	)
 	runtime.KeepAlive(session.itemMgt)
 	runtime.KeepAlive(definitions)
 	runtime.KeepAlive(wideItemIDs)
+	resultPointer, errorPointer := outputs.values, outputs.errors
 	defer coTaskMemFree(resultPointer)
 	defer coTaskMemFree(errorPointer)
 	if hr := hresultFromCall(result); hr.Failed() {
@@ -377,18 +389,23 @@ func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItem
 		return nil, err
 	}
 
-	var statePointer, errorPointer unsafe.Pointer
+	var outputs comItemOutputs
+	var pin runtime.Pinner
+	pin.Pin(&handles[0])
+	pin.Pin(&outputs)
+	defer pin.Unpin()
 	methodResult, _, _ := syscall.SyscallN(
 		session.syncIO.VTable.Read,
 		uintptr(unsafe.Pointer(session.syncIO)),
 		opcDataSourceDevice,
 		uintptr(len(handles)),
 		uintptr(unsafe.Pointer(&handles[0])),
-		uintptr(unsafe.Pointer(&statePointer)),
-		uintptr(unsafe.Pointer(&errorPointer)),
+		uintptr(unsafe.Pointer(&outputs.values)),
+		uintptr(unsafe.Pointer(&outputs.errors)),
 	)
 	runtime.KeepAlive(session.syncIO)
 	runtime.KeepAlive(handles)
+	statePointer, errorPointer := outputs.values, outputs.errors
 	defer coTaskMemFree(statePointer)
 	defer coTaskMemFree(errorPointer)
 	if hr := hresultFromCall(methodResult); hr.Failed() {
@@ -403,6 +420,7 @@ func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItem
 	var cleanupErr error
 	for readIndex, resultIndex := range positions {
 		itemHR := HRESULT(itemErrors[readIndex])
+		session.registrations.discardInvalidHandle(itemIDs[resultIndex], handles[readIndex], itemHR)
 		results[resultIndex].HRESULT = itemHR
 		results[resultIndex].HRESULTPresent = true
 		canonicalType := registrations[resultIndex].CanonicalType

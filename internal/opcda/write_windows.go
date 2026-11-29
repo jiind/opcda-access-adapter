@@ -74,6 +74,11 @@ func (session *daThreadSession) writeValues(ctx context.Context, items []WriteIt
 	}
 
 	var errorPointer unsafe.Pointer
+	var pin runtime.Pinner
+	pin.Pin(&handles[0])
+	pin.Pin(&values[0])
+	pin.Pin(&errorPointer)
+	defer pin.Unpin()
 	methodResult, _, _ := syscall.SyscallN(
 		session.syncIO.VTable.Write,
 		uintptr(unsafe.Pointer(session.syncIO)),
@@ -95,7 +100,9 @@ func (session *daThreadSession) writeValues(ctx context.Context, items []WriteIt
 
 	itemErrors := unsafe.Slice((*int32)(errorPointer), len(handles))
 	for writeIndex, resultIndex := range positions {
-		results[resultIndex].HRESULT = HRESULT(itemErrors[writeIndex])
+		itemHR := HRESULT(itemErrors[writeIndex])
+		session.registrations.discardInvalidHandle(items[resultIndex].ItemID, handles[writeIndex], itemHR)
+		results[resultIndex].HRESULT = itemHR
 		results[resultIndex].HRESULTPresent = true
 	}
 	return results, nil

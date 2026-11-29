@@ -128,6 +128,11 @@ progress preserves a concurrent shutdown or watchdog state. Late watchdog
 notification preserves the final stopped state.
 [Connection state regression](validation/compatibility.md#da-connection-state-during-runtime-termination)
 
+Once shutdown starts, pending DA commands are left unstarted. The DA thread
+can finish the active call and publish its result. Completed cleanup releases
+the pending command queue, so stopped status reports zero queued commands.
+[Shutdown queue regression](validation/compatibility.md#da-command-queue-during-shutdown)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

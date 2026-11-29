@@ -173,7 +173,7 @@ func (r *windowsRuntime) runDAThread(started chan<- error) {
 		r.updateStatus(func(status *RuntimeStatus) {
 			status.State = RuntimeStateStopped
 			status.Capabilities = Capabilities{Browse: "unavailable", Properties: "unavailable"}
-			status.QueueDepth = 0
+			r.commands = nil
 			status.SubscriptionCount = 0
 		})
 	}()
@@ -451,7 +451,17 @@ func (r *windowsRuntime) processReadyCommands(session *daThreadSession) bool {
 			r.setState(RuntimeStateStopping)
 			return false
 		case command := <-r.commands:
-			r.updateQueueDepth()
+			// Shutdown changes status before it closes stop. Check the
+			// state again at dispatch, even if the queue won the select.
+			r.statusMu.RLock()
+			state := r.status.State
+			r.statusMu.RUnlock()
+			switch state {
+			case RuntimeStateStopping, RuntimeStateStopped:
+				return false
+			case RuntimeStateDegraded:
+				continue
+			}
 			if command.context.Err() == nil {
 				r.runCommand(session, command)
 			} else if command.skipped != nil {
@@ -464,7 +474,6 @@ func (r *windowsRuntime) processReadyCommands(session *daThreadSession) bool {
 				commandsSinceMessagePass = 0
 			}
 		default:
-			r.updateQueueDepth()
 			return true
 		}
 	}
@@ -839,34 +848,45 @@ func (r *windowsRuntime) Shutdown(ctx context.Context) error {
 }
 
 func (r *windowsRuntime) requireConnected() error {
+	r.statusMu.RLock()
+	defer r.statusMu.RUnlock()
+	return r.requireConnectedLocked()
+}
+
+func (r *windowsRuntime) requireConnectedLocked() error {
 	if r.degraded.Load() {
 		return NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is degraded; process restart is required")
 	}
-	r.statusMu.RLock()
-	state := r.status.State
-	r.statusMu.RUnlock()
-	if state != RuntimeStateConnected {
+	if r.status.State != RuntimeStateConnected {
 		return NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is not connected")
 	}
 	return nil
 }
 
 func (r *windowsRuntime) enqueue(ctx context.Context, command daThreadCommand) error {
-	if err := r.requireConnected(); err != nil {
+	if err := r.admitCommand(ctx.Err(), command); err != nil {
 		return err
 	}
-	select {
-	case <-ctx.Done():
-		return &AdapterError{Code: CodeRuntimeDeadline, Message: "request deadline exceeded before enqueue", Cause: ctx.Err()}
-	default:
+	return r.signalWork(command.name)
+}
+
+func (r *windowsRuntime) admitCommand(contextErr error, command daThreadCommand) error {
+	// Admission and terminal state changes share the status lock. After
+	// stopping starts, callers cannot retain new work in the queue.
+	r.statusMu.RLock()
+	defer r.statusMu.RUnlock()
+	if err := r.requireConnectedLocked(); err != nil {
+		return err
+	}
+	if contextErr != nil {
+		return &AdapterError{Code: CodeRuntimeDeadline, Message: "request deadline exceeded before enqueue", Cause: contextErr}
 	}
 	if r.timings != nil {
 		command.enqueued = time.Now()
 	}
 	select {
 	case r.commands <- command:
-		r.updateQueueDepth()
-		return r.signalWork(command.name)
+		return nil
 	default:
 		return NewAdapterError(CodeQueueFull, "DA command queue is full")
 	}
@@ -974,12 +994,6 @@ func (r *windowsRuntime) setState(state RuntimeState) bool {
 		r.status.SubscriptionCount = 0
 	}
 	return true
-}
-
-func (r *windowsRuntime) updateQueueDepth() {
-	r.updateStatus(func(status *RuntimeStatus) {
-		status.QueueDepth = len(r.commands)
-	})
 }
 
 func (r *windowsRuntime) updateStatus(update func(*RuntimeStatus)) {

@@ -38,8 +38,8 @@ func TestPublishedItemIdentifierPreservesExactDAIdentity(t *testing.T) {
 		named := addressSpaceWithSourceName(t, name)
 		id := named.SourceFolderID()
 		folder, ok := named.Node(id)
-		if !ok || id.Type != NodeIDTypeNumeric || folder.BrowseName.Name != name {
-			t.Error("the source folder did not keep its name with a distinct numeric NodeID")
+		if !ok || id.Type != NodeIDTypeNumeric || folder.DisplayName.Text != name {
+			t.Error("the source folder did not keep its display text with a distinct numeric NodeID")
 		}
 	}
 }

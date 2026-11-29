@@ -278,8 +278,11 @@ a disconnected session. A confirmed absence of `IOPCItemProperties` returns
 
 The OPC UA source folder uses a numeric NodeID when its configured name
 starts with a DA node identifier prefix or falls outside the UA string
-identifier bounds. The folder keeps its configured BrowseName.
-[Source folder result](validation/compatibility.md#opc-ua-source-folder-identity)
+identifier bounds. It uses the configured text as DisplayName and uses
+`Source` as BrowseName when the configured text falls outside the
+QualifiedName bounds.
+[Source folder identity](validation/compatibility.md#opc-ua-source-folder-identity)
+· [Configured name result](validation/compatibility.md#opc-ua-configured-source-folder-browsename)
 
 OPC UA branch identifiers encode the exact path segments and source ItemID
 without Unicode control characters. A long identity uses a bounded digest

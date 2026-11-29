@@ -13,7 +13,7 @@ suits their source should not have to find them scattered through the document.
 
 | Clause | What it asks | What this adapter does, and why |
 |---|---|---|
-| A.3.1.2 | the root branch's BrowseName "should" be the Server ProgId | named from `OPCDA_OPCUA_SOURCE_FOLDER`, default `Source` — a source may be configured by CLSID, where there is no ProgID, and an operator who wants the clause's behaviour can configure it |
+| A.3.1.2 | the root branch's BrowseName should be the server ProgID | uses the configured source label as DisplayName and as BrowseName when it fits. The default and fallback BrowseName is `Source`. This also supports CLSID-based source configuration. [Source folder identity](address-space.md#source-folder-identity) |
 | A.3.1.3 | `AnalogItemType` if the item has High and Low EU **or** an Analog EU Type | the EU Type alone does not promote, because 5.3.2.3 makes `EURange` mandatory and there would be no range to publish |
 | A.3.1.3 | `MultiStateDiscreteType` for an enumerated EU Type | never claimed: its mandatory `EnumStrings` is `LocalizedText[]` and EU Info is a DA `String[]`, a conversion this adapter has not decided |
 | A.3.1.3 and A.3.1.4 | array-valued items and properties use `ValueRank` `OneOrMoreDimensions` | applied when the source has reported the DA VARTYPE |

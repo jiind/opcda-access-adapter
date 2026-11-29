@@ -256,12 +256,10 @@ reference type — which is what a Part 8-aware client does — asked for
 `HierarchicalReferences`, so a client that did not filter never saw the
 difference, which is why it went unnoticed.
 
-A.3.1.2 also says the root branch "should be represented by an Object where the
-BrowseName is the Server ProgId". This adapter names it from
-`OPCDA_OPCUA_SOURCE_FOLDER`, default `Source`. That is a deliberate deviation
-from a *should*: the source may be configured by CLSID, in which case there is
-no ProgID to use, and an operator who wants the clause's behaviour can configure
-it. It is recorded here rather than left for a client to discover.
+A.3.1.2 recommends the server ProgID for the root branch BrowseName. The
+adapter accepts a label through `OPCDA_OPCUA_SOURCE_FOLDER`, including for a
+source configured by CLSID. The default BrowseName is `Source`.
+[Source folder identity](address-space.md#source-folder-identity)
 
 ### The VariableType, from Annex A.3.1.3
 

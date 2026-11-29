@@ -1474,17 +1474,6 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		return l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, sessionErr)
 	}
 
-	// Table 89: a client that has run out of room is told so rather than
-	// having its request silently dropped, and it then waits for one of its
-	// outstanding requests before issuing another.
-	if state.publishing.Add(1) > maxOutstandingPublishesPerConnection {
-		state.publishing.Add(-1)
-		return l.writeServiceFault(conn, state, parts, request.Header.RequestHandle,
-			uacpError(StatusBadTooManyPublishRequests,
-				"this connection already holds %d Publish requests",
-				maxOutstandingPublishesPerConnection))
-	}
-
 	// The session stays alive for as long as this request is being served.
 	// OPC 10000-4 5.7.2 terminates a session when the client "fails to issue a
 	// Service request" within the timeout; a request the server is still
@@ -1492,21 +1481,39 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 	// against it. The clock restarts when the request is answered.
 	sessionEnded, releaseRequest, live := l.sessions.BeginRequest(request.Header.AuthenticationToken)
 	if !live {
-		state.publishing.Add(-1)
 		return l.writeServiceFault(conn, state, parts, request.Header.RequestHandle,
 			uacpError(StatusBadSessionIDInvalid, "the session is not known"))
 	}
-	turn, complete := l.publishQueue.enqueue(session.Key())
+	ctx, cancel := context.WithCancelCause(context.Background())
+	var stopDeadline context.CancelFunc
+	if hint := request.Header.TimeoutHint; hint > 0 {
+		ctx, stopDeadline = context.WithDeadline(ctx, receivedAt.Add(time.Duration(hint)*time.Millisecond))
+	}
+	stopRequest := func() {
+		cancel(nil)
+		if stopDeadline != nil {
+			stopDeadline()
+		}
+	}
+	sessionKey := session.Key()
+	pending, admissionErr := l.admitPublish(ctx, state, sessionEnded, sessionKey, cancel)
+	if admissionErr != nil {
+		stopRequest()
+		releaseRequest()
+		if errors.Is(admissionErr, errConnectionFinished) {
+			return admissionErr
+		}
+		return l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, admissionErr)
+	}
 	l.active.Add(1)
 	go func() {
 		defer l.active.Done()
 		defer func() {
-			if state.publishing.Add(-1) == 0 {
+			if l.publishQueue.complete(sessionKey, state, pending) {
 				_ = l.setReadDeadline(conn, state, l.config.ReadTimeout)
 			}
 		}()
 		defer releaseRequest()
-		defer complete()
 		var terminalCause error
 		defer func() {
 			if terminalCause != nil {
@@ -1517,36 +1524,35 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 		// The wait ends with the connection or with the session, so neither a
 		// client that disappears nor a session that is terminated leaves a
 		// goroutine holding a request nobody will read.
-		var ctx context.Context
-		var cancel context.CancelFunc
-		if hint := request.Header.TimeoutHint; hint > 0 {
-			ctx, cancel = context.WithDeadline(context.Background(), receivedAt.Add(time.Duration(hint)*time.Millisecond))
-		} else {
-			ctx, cancel = context.WithCancel(context.Background())
-		}
-		defer cancel()
+		defer stopRequest()
 		go func() {
 			select {
 			case <-state.done:
-				cancel()
+				cancel(nil)
 			case <-sessionEnded:
-				cancel()
+				cancel(nil)
 			case <-ctx.Done():
 			}
 		}()
 
-		response, publishErr := l.subs.publishInOrder(ctx, session.Key(), request, now, turn)
+		response, publishErr := l.subs.publishInOrder(ctx, sessionKey, request, now, pending)
 		select {
 		case <-state.done:
 			return
 		case <-sessionEnded:
 			publishErr = uacpError(StatusBadSessionClosed, "the session was terminated")
+			_ = pending.beginResponse()
 		default:
+			if publishErr != nil {
+				switch {
+				case pending.beginResponse() != nil:
+					publishErr = uacpError(StatusBadTooManyPublishRequests, "the Publish request queue is full")
+				case errors.Is(publishErr, context.DeadlineExceeded):
+					publishErr = uacpError(StatusBadTimeout, "the Publish request expired")
+				}
+			}
 		}
 		if publishErr != nil {
-			if errors.Is(publishErr, context.DeadlineExceeded) {
-				publishErr = uacpError(StatusBadTimeout, "the Publish request expired")
-			}
 			terminalCause = l.writeServiceFault(conn, state, parts, request.Header.RequestHandle, publishErr)
 			return
 		}
@@ -1569,6 +1575,32 @@ func (l *Listener) handlePublish(conn net.Conn, state *connectionState, parts se
 			parts.Sequence.RequestID, body, "", false)
 	}()
 	return nil
+}
+
+// admitPublish waits for a replaced request to finish before taking its slot.
+// This keeps in-flight fault writes within the connection's existing bound.
+func (l *Listener) admitPublish(ctx context.Context, state *connectionState, sessionEnded <-chan struct{}, session string, cancel context.CancelCauseFunc) (*queuedPublish, error) {
+	for {
+		select {
+		case <-state.done:
+			return nil, errConnectionFinished
+		case <-sessionEnded:
+			return nil, uacpError(StatusBadSessionClosed, "the session was terminated")
+		case <-ctx.Done():
+			return nil, uacpError(StatusBadTimeout, "the Publish request expired")
+		default:
+		}
+		request, released := l.publishQueue.enqueue(session, state, cancel, maxOutstandingPublishesPerConnection)
+		if request != nil {
+			return request, nil
+		}
+		select {
+		case <-released:
+		case <-state.done:
+		case <-sessionEnded:
+		case <-ctx.Done():
+		}
+	}
 }
 
 // publishPrecondition reports the failures that are answered before a Publish

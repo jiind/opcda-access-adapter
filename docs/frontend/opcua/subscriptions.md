@@ -306,9 +306,10 @@ Within a session, a ready response uses the oldest waiting Publish request.
 A canceled or expired request leaves the remaining requests in order.
 [OPC UA Part 4, 5.14.1.4](https://reference.opcfoundation.org/specs/OPC-10000-4/5.14.1)
 
-Table 89's guidance that a server should limit active Publish requests, while
-accepting more than the number of subscriptions created, is implemented as a
-per-connection bound answered with `Bad_TooManyPublishRequests`.
+Each TCP connection has a bound on held Publish requests. When the bound is
+reached, the oldest waiting request receives `Bad_TooManyPublishRequests` and
+releases its slot to the new request. A response already being sent retains
+its slot through the write. [OPC UA Part 4, 5.14.5.1](https://reference.opcfoundation.org/specs/OPC-10000-4/5.14.5)
 
 A session's Publish request can serve any of its ready subscriptions. The
 highest priority ready subscription answers first. Ready subscriptions of

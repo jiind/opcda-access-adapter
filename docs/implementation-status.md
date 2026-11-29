@@ -72,7 +72,9 @@ The session registry tracks a held request and captures its termination signal
 in one operation. Closing a session answers a held Publish with
 `Bad_SessionClosed` and the original request handle.
 Pipelined Publish requests consume ready notifications in their arrival order
-within each session.
+within each session. When the connection's request limit is reached, the
+oldest waiting Publish receives `Bad_TooManyPublishRequests` and releases a
+slot for the new request.
 [Publish behavior](frontend/opcua/subscriptions.md#publish)
 
 HTTP and MCP Write require JSON strings for `VT_BSTR` and explicit lower

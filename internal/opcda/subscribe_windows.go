@@ -675,9 +675,13 @@ func (subscription *daSubscription) releaseCOM(server *iopcServer) {
 	}
 }
 
-func (subscription *daSubscription) teardown(server *iopcServer, err error) {
+func (subscription *daSubscription) invalidate(err error) {
 	if subscription.pending != nil {
 		subscription.pending.invalidate(err)
 	}
+}
+
+func (subscription *daSubscription) teardown(server *iopcServer, err error) {
+	subscription.invalidate(err)
 	subscription.releaseCOM(server)
 }

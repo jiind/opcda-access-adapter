@@ -1386,6 +1386,22 @@ message in both cases. The corrected stream ends with `Aborted` and
 `SUBSCRIPTION_INVALIDATED` before sending the next message. It requests group
 release exactly once in each case.
 
+The full OPC Foundation DA 2.05a fixture passed on Windows 386 and amd64 for
+the same PR. [Windows fixture results](https://github.com/jiind/opcda-access-adapter/actions/runs/46240965414)
+
+### DA group invalidation before COM cleanup
+
+The Windows regression uses two active groups and a COM release callback. At
+the first group release it checks that the runtime reports `disconnected` and
+that both groups have ended with `SUBSCRIPTION_INVALIDATED` and discarded
+their pending sets. It also checks that the runtime remains degraded and
+leaves reconnect unscheduled if the watchdog fires during cleanup.
+
+Before the correction, both Windows architectures reported `connected` at
+the first group release and still had a live subscription. The watchdog
+case reported `disconnected` after cleanup and scheduled reconnect.
+[Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46241483054)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

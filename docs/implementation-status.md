@@ -101,6 +101,12 @@ gRPC Subscribe checks the DA group's invalidation signal before starting a
 `created` or `update` send. A group that already ended produces `Aborted`.
 [Stream invalidation regression](validation/compatibility.md#grpc-subscribe-invalidation-before-send)
 
+When the runtime detects a DA disconnect, it reports `disconnected`, rejects
+new DA operations, and invalidates every group before the first COM release.
+If COM cleanup triggers the watchdog, the runtime remains degraded until
+restart.
+[DA group invalidation order](validation/compatibility.md#da-group-invalidation-before-com-cleanup)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

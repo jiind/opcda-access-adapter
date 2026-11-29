@@ -71,9 +71,9 @@ When a Read or Write item returns `OPC_E_INVALIDHANDLE`, the runtime drops
 that item's matching registration and returns the exact HRESULT. A later
 explicit request can register the same ItemID again.
 
-The AddItems, Read, and Write calls pin their COM output addresses for the
-duration of each call. A reentrant Go callback can grow the stack while
-COM holds those addresses.
+AddItems, Read, and Write pin the request buffers and output addresses
+they pass through the Windows syscall ABI. A reentrant Go callback can
+grow the stack while COM holds those addresses.
 
 Frontend cancellation does not safely interrupt an in-flight COM call. A call
 may complete after the client stops waiting. A permanently blocked call causes

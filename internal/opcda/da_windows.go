@@ -311,6 +311,7 @@ func (session *daThreadSession) addItems(itemIDs []DAItemID) ([]registrationAtte
 
 	var outputs comItemOutputs
 	var pin runtime.Pinner
+	pin.Pin(&definitions[0])
 	pin.Pin(&outputs)
 	defer pin.Unpin()
 	result, _, _ := syscall.SyscallN(
@@ -390,6 +391,7 @@ func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItem
 
 	var outputs comItemOutputs
 	var pin runtime.Pinner
+	pin.Pin(&handles[0])
 	pin.Pin(&outputs)
 	defer pin.Unpin()
 	methodResult, _, _ := syscall.SyscallN(

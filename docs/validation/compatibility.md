@@ -1273,8 +1273,9 @@ controlled replies.
 The first native x86 run of PR #307, head
 `f1853d54572af3c13f1083c5bb87527cf6b354d1`, returned nil AddItems output
 arrays after the test callback returned success. The runtime now pins the
-COM output addresses for AddItems, Read, and Write. The regression also
-grows the Go stack in the callback before returning its AddItems arrays.
+request buffers and COM output addresses for AddItems, Read, and Write.
+The regression grows the Go stack before the test callback uses those
+buffers and returns results.
 [Initial x86 run](https://github.com/jiind/opcda-access-adapter/actions/runs/46233438756/job/141254122634)
 
 ### DA error code result

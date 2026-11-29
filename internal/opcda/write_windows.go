@@ -75,6 +75,8 @@ func (session *daThreadSession) writeValues(ctx context.Context, items []WriteIt
 
 	var errorPointer unsafe.Pointer
 	var pin runtime.Pinner
+	pin.Pin(&handles[0])
+	pin.Pin(&values[0])
 	pin.Pin(&errorPointer)
 	defer pin.Unpin()
 	methodResult, _, _ := syscall.SyscallN(

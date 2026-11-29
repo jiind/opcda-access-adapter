@@ -9,10 +9,12 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"unicode/utf16"
 	"unsafe"
 )
 
 const invalidSyncHandle HRESULT = -1073479679 // OPC_E_INVALIDHANDLE
+const changingFixtureItemID = "Changing.Item"
 
 func TestSyncIORevalidatesAnInvalidHandleOnTheNextRequest(t *testing.T) {
 	for _, operation := range []string{"Read", "Write"} {
@@ -22,7 +24,7 @@ func TestSyncIORevalidatesAnInvalidHandleOnTheNextRequest(t *testing.T) {
 			fixture := newSyncHandleFixture()
 			ctx := context.Background()
 			limits := DefaultLimits().ArrayLimits()
-			items := []DAItemID{"Changing.Item", "Stable.Item"}
+			items := []DAItemID{changingFixtureItemID, "Stable.Item"}
 
 			perform := func() []HRESULT {
 				t.Helper()
@@ -83,18 +85,26 @@ type syncHandleFixture struct {
 func newSyncHandleFixture() *syncHandleFixture {
 	cache := newRegistrationCache(2, 1)
 	rights := DAAccessRights{Raw: 3, Read: true, Write: true}
-	cache.put(itemRegistration{ItemID: "Changing.Item", ServerHandle: 11, CanonicalType: VTI4, AccessRights: rights, Generation: 1})
+	cache.put(itemRegistration{ItemID: changingFixtureItemID, ServerHandle: 11, CanonicalType: VTI4, AccessRights: rights, Generation: 1})
 	cache.put(itemRegistration{ItemID: "Stable.Item", ServerHandle: 12, CanonicalType: VTI4, AccessRights: rights, Generation: 1})
 	fixture := &syncHandleFixture{session: &daThreadSession{generation: 1, registrations: cache}}
 	fixture.session.itemMgt = &iopcItemMgt{VTable: &iopcItemMgtVTable{
-		AddItems: syscall.NewCallback(func(_, count, _, resultsOut, errorsOut uintptr) uintptr {
+		AddItems: syscall.NewCallback(func(_, count, definitions, resultsOut, errorsOut uintptr) uintptr {
 			fixture.adds++
 			if count != 1 {
 				return eInvalidArg
 			}
 			// Exercise a Go callback that grows the caller's stack while COM
 			// still holds its output addresses.
-			growSyncFixtureStack(64)
+			growSyncFixtureStack(96)
+			definition := (*opcItemDef)(comPointer(definitions))
+			if definition.ItemID == nil {
+				return eInvalidArg
+			}
+			units := unsafe.Slice(definition.ItemID, len(changingFixtureItemID)+1)
+			if units[len(changingFixtureItemID)] != 0 || string(utf16.Decode(units[:len(changingFixtureItemID)])) != changingFixtureItemID {
+				return eInvalidArg
+			}
 			results := copySyncFixtureArray([]opcItemResult{{ServerHandle: 21, CanonicalDataType: uint16(VTI4), AccessRights: 3}})
 			errors := copySyncFixtureArray([]int32{0})
 			return replySyncFixturePair(resultsOut, errorsOut, results, errors, SOK)
@@ -105,6 +115,7 @@ func newSyncHandleFixture() *syncHandleFixture {
 			if source != opcDataSourceDevice || count != 2 {
 				return eInvalidArg
 			}
+			growSyncFixtureStack(32)
 			handles, itemErrors, overall := fixture.syncResult(count, requested)
 			states := make([]opcItemState, len(handles))
 			for i, handle := range handles {
@@ -116,8 +127,13 @@ func newSyncHandleFixture() *syncHandleFixture {
 			}
 			return replySyncFixturePair(resultsOut, errorsOut, copySyncFixtureArray(states), copySyncFixtureArray(itemErrors), overall)
 		}),
-		Write: syscall.NewCallback(func(_, count, requested, _, errorsOut uintptr) uintptr {
+		Write: syscall.NewCallback(func(_, count, requested, values, errorsOut uintptr) uintptr {
 			if count != 2 {
+				return eInvalidArg
+			}
+			growSyncFixtureStack(32)
+			samples := unsafe.Slice((*variant)(comPointer(values)), int(count))
+			if samples[0].VT != uint16(VTI4) || samples[1].VT != uint16(VTI4) {
 				return eInvalidArg
 			}
 			_, itemErrors, overall := fixture.syncResult(count, requested)

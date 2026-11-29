@@ -93,6 +93,10 @@ Batched Read and Write use available DA item registrations in request order.
 A failed registration leaves room for the next unattempted ItemID. Repeated
 ItemIDs share one registration and retain their individual result positions.
 
+gRPC Subscribe reports the full DA revised update rate, including rates above
+the one-hour request limit.
+[Revised rate regression](validation/compatibility.md#grpc-subscribe-revised-update-rate)
+
 OPC UA nodes report the element `DataType` and array `ValueRank` once the
 source provides the canonical VARTYPE. Array Write remains unsupported.
 OPC UA scalar Write preserves the known canonical DA VARTYPE across Browse

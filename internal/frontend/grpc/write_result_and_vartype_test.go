@@ -113,10 +113,7 @@ func TestADeclaredVarTypeMustFitSixteenBits(t *testing.T) {
 	}
 }
 
-// durationMilliseconds reports a DA revised rate to a client, and both ends of
-// its clamp were unpinned. A rate arriving as zero or past the hour it is
-// capped to is the source disagreeing with the range the adapter published.
-func TestARevisedRateIsReportedInsideItsRange(t *testing.T) {
+func TestSubscriptionDurationFitsTheWireRange(t *testing.T) {
 	for _, testCase := range []struct {
 		name  string
 		value time.Duration
@@ -126,8 +123,10 @@ func TestARevisedRateIsReportedInsideItsRange(t *testing.T) {
 		{"exactly one millisecond", time.Millisecond, 1},
 		{"below one millisecond truncates to none", 500 * time.Microsecond, 0},
 		{"a negative rate is none", -time.Second, 0},
-		{"exactly the maximum", time.Hour, maximumUpdateRateMilliseconds},
-		{"past the maximum is clamped", 2 * time.Hour, maximumUpdateRateMilliseconds},
+		{"at the request limit", time.Hour, maximumUpdateRateMilliseconds},
+		{"beyond the request limit", 2 * time.Hour, 7_200_000},
+		{"largest DA revised rate", time.Duration(math.MaxUint32) * time.Millisecond, math.MaxUint32},
+		{"beyond the wire range", time.Duration(math.MaxUint32+1) * time.Millisecond, math.MaxUint32},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			if got := durationMilliseconds(testCase.value); got != testCase.want {
@@ -136,10 +135,3 @@ func TestARevisedRateIsReportedInsideItsRange(t *testing.T) {
 		})
 	}
 }
-
-// Two survivors in durationMilliseconds are equivalent mutants, checked by
-// mutating and running rather than by reading. The function clamps, so at each
-// boundary both arms produce the same number: `milliseconds < 0` to `<=`
-// returns zero for zero either by the guard or by falling through, and
-// `milliseconds > maximum` to `>=` returns the maximum either by the clamp or
-// by converting a value that already equals it.

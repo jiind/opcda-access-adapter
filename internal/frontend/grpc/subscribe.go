@@ -2,6 +2,7 @@ package grpcfrontend
 
 import (
 	"context"
+	"math"
 	"time"
 
 	opcdav1 "github.com/jiind/opcda-access-adapter/api/opcda/v1"
@@ -186,8 +187,8 @@ func durationMilliseconds(value time.Duration) uint32 {
 	if milliseconds < 0 {
 		return 0
 	}
-	if milliseconds > maximumUpdateRateMilliseconds {
-		return maximumUpdateRateMilliseconds
+	if milliseconds > math.MaxUint32 {
+		return math.MaxUint32
 	}
 	return uint32(milliseconds)
 }

@@ -13,6 +13,9 @@ refused keeps its exact HRESULT in that status instead of failing the whole
 subscription, so a subscription can legitimately come back with
 `active_item_count` lower than the number of requested items.
 
+The requested rate is limited to one hour. The revised rate preserves the full
+unsigned 32-bit millisecond value returned by DA.
+
 Every later message is an `update` carrying one coalesced notification batch.
 Its values are `DAReadResult` messages, the same type a device Read returns, so
 a subscribed value and a read value cannot drift apart.

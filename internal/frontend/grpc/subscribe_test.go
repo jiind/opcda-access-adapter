@@ -181,6 +181,35 @@ func subscribeRequest(items ...string) *opcdav1.DASubscribeRequest {
 	return &opcdav1.DASubscribeRequest{Items: encoded, RequestedUpdateRateMs: 250}
 }
 
+func TestSubscribeReportsTheFullDARevisedRate(t *testing.T) {
+	const revisedMilliseconds = 4_294_967_295
+	info := subscriptionInfo("sub-7-1", "Exact.I4")
+	info.RevisedUpdateRate = time.Duration(revisedMilliseconds) * time.Millisecond
+	subscription := newFakeSubscription(info)
+	runtime := &testRuntime{subscribe: func(context.Context, opcda.SubscribeRequest) (opcda.Subscription, error) {
+		return subscription, nil
+	}}
+	client := newSubscribeHarness(t, runtime, Config{}).client
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream, err := client.Subscribe(ctx, subscribeRequest("Exact.I4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := stream.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := response.GetCreated()
+	if created == nil {
+		t.Fatal("the stream did not report subscription creation")
+	}
+	if created.RequestedUpdateRateMs != 250 || created.RevisedUpdateRateMs != revisedMilliseconds {
+		t.Errorf("requested rate = %d, revised rate = %d, want 250 and %d",
+			created.RequestedUpdateRateMs, created.RevisedUpdateRateMs, uint32(revisedMilliseconds))
+	}
+}
+
 func TestSubscribeStreamsCreatedThenPreservedUpdates(t *testing.T) {
 	subscription := newFakeSubscription(subscriptionInfo("sub-7-1", "Exact.I4"))
 	runtime := &testRuntime{subscribe: func(_ context.Context, request opcda.SubscribeRequest) (opcda.Subscription, error) {

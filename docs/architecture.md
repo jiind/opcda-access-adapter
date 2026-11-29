@@ -95,6 +95,11 @@ check the runtime state under the status lock. Shutdown and watchdog
 degradation prevent an attempt from publishing connected capabilities.
 Completed shutdown retains the stopped state.
 
+Shutdown prevents new command admission and stops the DA thread from
+dispatching queued source operations. An operation already dispatched can
+publish its outcome. When the DA thread finishes cleanup, it discards any
+queued commands and reports an empty queue.
+
 ## Data contract
 
 Preserve exact ItemID, actual and canonical VARTYPE, raw 16-bit Quality,

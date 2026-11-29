@@ -1472,6 +1472,19 @@ The corrected revision passed the Windows regressions and the full OPC
 Foundation DA 2.05a fixture on 386 and amd64.
 [Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46272540481) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46272540620)
 
+### DA command queue during shutdown
+
+The Windows regressions exercise command dispatch while the runtime reports
+stopping and before the shutdown signal closes. The native STA loop test
+then holds one synthetic call in flight, fills the command queue, and begins
+shutdown. It checks that the in-flight call publishes a result, queued Write
+commands remain unstarted, and stopped status reports an empty queue.
+
+Before the correction, both architectures dispatched a queued Write after
+shutdown began. After the native STA loop exited, 386 retained three queued
+commands and amd64 retained four.
+[Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46273258386)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

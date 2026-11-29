@@ -405,13 +405,13 @@ func (session *daThreadSession) readDevice(ctx context.Context, itemIDs []DAItem
 		itemHR := HRESULT(itemErrors[readIndex])
 		results[resultIndex].HRESULT = itemHR
 		results[resultIndex].HRESULTPresent = true
-		valueType := DAVarType(states[readIndex].Value.VT)
 		canonicalType := registrations[resultIndex].CanonicalType
 		rights := registrations[resultIndex].AccessRights
-		results[resultIndex].VarType = &valueType
 		results[resultIndex].CanonicalType = &canonicalType
 		results[resultIndex].AccessRights = &rights
 		if itemHR.Succeeded() {
+			valueType := DAVarType(states[readIndex].Value.VT)
+			results[resultIndex].VarType = &valueType
 			value, decodeErr := decodeVariant(&states[readIndex].Value, limits)
 			if decodeErr != nil {
 				if adapterErr, ok := AsAdapterError(decodeErr); ok {

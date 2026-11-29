@@ -140,6 +140,12 @@ and a new item was refused once the cache filled. The record also captures
 the earlier MCP probe assertion and the matching Quality, timestamp presence,
 and HRESULT observations from HTTP and MCP.
 
+Failed DA Read and callback samples retain the source HRESULT and any known
+canonical VARTYPE and access rights. The actual VARTYPE and value metadata
+are absent for the failed sample. The Windows callback regression separates
+a failed item from a defined `VT_EMPTY` in the same batch.
+[Read denial result](validation/compatibility.md#failed-da-read-sample-metadata)
+
 The real-DA fixture's guided service checks verify both startup records after
 the Application Event Log record ID captured before installation. The 386 and
 amd64 jobs passed occupied-listener rollback, same-config retry, and duplicate

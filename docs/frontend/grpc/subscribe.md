@@ -17,6 +17,10 @@ Every later message is an `update` carrying one coalesced notification batch.
 Its values are `DAReadResult` messages, the same type a device Read returns, so
 a subscribed value and a read value cannot drift apart.
 
+A failed sample carries its source HRESULT, canonical VARTYPE, and access
+rights from registration. Its actual VARTYPE, value, Quality, and source
+timestamp are absent.
+
 ## Delivery follows DA sampling, not an event log
 
 OPC DA is a sampling model. Between two update-rate ticks a server reports only

@@ -81,12 +81,14 @@ The client's own decoder makes every assertion.
   `Objects`; branches and items; browsed identifiers carrying the exact
   ItemID; a hierarchical browse with `includeSubtypes`, which is how a generic
   client walks an address space.
-- **Types**: every VARTYPE the adapter maps, each required to decode as the UA
-  built-in type OPC 10000-8 Table A.2 names. `VT_DATE` is the row worth
-  watching: the table maps it to `Double`, not `DateTime`.
-- **Quality**: raw DA qualities mapped through Table A.3, including
-  `LAST_KNOWN` and `OUT_OF_SERVICE` sharing the `Bad_OutOfService` row and
-  `LOCAL_OVERRIDE` staying `Good`.
+- **Types** — each supported scalar type in the scripted source decodes as
+  its expected UA built-in type. The [type mapping](../frontend/opcua/data-access.md#value-types)
+  lists the VARTYPEs the DA core reports as unsupported, including `VT_DATE`.
+- **Read `maxAge`** — asyncua observes `Bad_MaxAgeInvalid` for a negative
+  request and a Good Float with a source timestamp at zero and `2147483647`.
+- **Quality** — the adapter maps `LAST_KNOWN` to
+  `Uncertain_NoCommunicationLastUsableValue`, `OUT_OF_SERVICE` to
+  `Bad_OutOfService`, and `LOCAL_OVERRIDE` to `Good_LocalOverride`.
 - **Timestamps**: a DA timestamp becoming the `SourceTimestamp`, and an absent
   one staying absent rather than being filled in with the adapter's clock.
 - **Access rights**: a write-only item refusing a read with the source's own

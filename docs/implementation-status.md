@@ -182,6 +182,12 @@ value after reconnect, the refused Write was absent, and notifications resumed
 after explicit monitor creation.
 [Recovery result](validation/compatibility.md#opc-ua-recovery-within-one-session)
 
+The Windows 386 and amd64 fixtures also passed explicit OPC UA transport
+reactivation with the DA source still connected. The new SecureChannel
+recovered the unacknowledged notification with Republish and received the
+next pending notification from the original subscription.
+[Transport reactivation result](validation/compatibility.md#opc-ua-transport-reactivation-with-a-live-da-source)
+
 The real-DA gRPC probe passed on Windows 386 and amd64. Subscribe delivered
 the exact changed and restored scalar values. During an outage, the same
 client observed Read and Write refusal and stream invalidation. Explicit

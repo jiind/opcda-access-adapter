@@ -263,6 +263,9 @@ func run(ctx context.Context, address, endpointURL, helloURL, policyURI string, 
 		if err := c.validateFixtureRecovery(ctx, token, session, reconnectSignals); err != nil {
 			return err
 		}
+		if err := c.validateTransportReactivation(ctx, token, session, helloURL); err != nil {
+			return err
+		}
 	}
 	fmt.Printf(
 		"OPCUA_REAL_DA_PASS endpoint=verified session=activated items=%d read=ok subscription=%t valuesLogged=false\n",

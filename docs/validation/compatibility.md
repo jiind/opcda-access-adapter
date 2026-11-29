@@ -17,6 +17,7 @@
 | OPC UA advertised endpoint validation | [Endpoint URL result](#opc-ua-advertised-endpoint-url-validation) |
 | OPC UA Hello resource validation | [Connection result](#opc-ua-hello-endpoint-resource-validation) |
 | OPC UA session response limit | [Session response result](#opc-ua-session-response-body-limit) |
+| OPC UA transport reactivation with a live DA source | [Transport reactivation result](#opc-ua-transport-reactivation-with-a-live-da-source) |
 | Two OPC UA MonitoredItems for the same DA ItemID | [Shared ItemID result](#opc-ua-subscription-result) |
 | OPC UA recovery within one session | [Recovery result](#opc-ua-recovery-within-one-session) |
 | OPC UA analog properties and percent deadband | [Analog fixture result](#opc-ua-analog-properties-and-percent-deadband) |
@@ -29,15 +30,15 @@ Each entry identifies the revision, environment, and scope of its execution.
 
 ## Current Windows execution record
 
-Updated 2026-11-29 KST. These are the latest completed runs for each
+Updated 2026-11-29 KST. The table records tested revisions for each
 environment. The sections below retain the earlier laptop results and their
 artifact hashes.
 
 | Environment | Tested revision and architecture | Outcome and evidence |
 |---|---|---|
 | Windows laptop with Graybox Gray Simulator 1.7.9.701 | `170e9b671c3c9e22626f9ae3a06fe693dc6ab0e1`. 386 for DA tests, amd64 for `--version`. | All four foreground frontends, the one-slot Read regression, and temporary service lifecycle passed. Graybox activation under the HTTP service account returned `0x80070005`. [Laptop rerun](#graybox-rerun-after-the-registration-fix) |
-| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #274 head `9a54f2cfe0e5ca89c1f993bc5592c203ec8a11ce`, checked out as PR merge `5291626059871794d635db5c37b3aee32b44e9cc`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed non-destructive HTTP, gRPC, OPC UA, and MCP checks, including DA recovery, explicit resubscription, array shapes, optional DA interfaces, service rollback, automatic port assignment, and the new OPC UA session response limit scenario. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46184731686/job/141101970919), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46184731686/job/141101970715) |
-| PR #274 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed, including the release-shaped archives, specification checks, and independent UA client interoperability. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46184731372) |
+| Windows Server 2025 with the OPC Foundation DA 2.05a fixture pinned at `efe0d1d1` | PR #277 head `3da2ddb22de5ece3fef31c2c1c5538cb39373124`, checked out as PR merge `9fac07d38e8c867d2a92b53f1535e0e2f080ce95`. Adapter 386 with x86 source and amd64 with x64 source. | Both jobs passed non-destructive HTTP, gRPC, OPC UA, and MCP checks, including DA recovery, UA session reactivation with a live source, and 200 Read soak iterations per architecture. [386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828768/job/141161810894), [amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828768/job/141161810719) |
+| PR #277 CI | Same PR head. Windows tests and cross-builds on 386 and amd64. | All eight jobs passed. The Go tests covered a Publish request deadline and the ordinary read timeout after the last held Publish. The independent UA client suite passed. [CI run](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828732) |
 
 ### Graybox on the Windows laptop
 
@@ -731,6 +732,34 @@ Write and monitor creation refusal before a DA call, and Publish and
 Republish faults followed by another successful Publish. The Browse
 regression gave successive requests the same clock tick to verify that an
 older point is still eligible for replacement.
+
+### OPC UA transport reactivation with a live DA source
+
+On 2026-11-29 KST, PR #277 head
+`3da2ddb22de5ece3fef31c2c1c5538cb39373124` ran as PR merge
+`9fac07d38e8c867d2a92b53f1535e0e2f080ce95` on Windows Server 2025. The
+OPC Foundation DA 2.05a fixture was pinned at `efe0d1d1`.
+[386 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828768/job/141161810894),
+[amd64 job](https://github.com/jiind/opcda-access-adapter/actions/runs/46203828768/job/141161810719)
+
+| Check | Result on both architectures |
+|---|---|
+| OPC UA transport | A fresh SecureChannel accepted explicit reactivation of the existing session after the original TCP connection closed. The DA source remained connected. |
+| Unacknowledged notification | Republish on the same subscription returned sequence 1 with the original client handle, data value, status, and timestamps. |
+| Pending notification | The next Publish returned sequence 2 on the original subscription for the other monitored item. |
+| Cleanup | DeleteSubscriptions succeeded on the fresh channel. The probe logged status and identifiers only. |
+
+Both jobs emitted `OPCUA_REAL_DA_TRANSPORT_REACTIVATION_PASS`. The
+probe exercised explicit client reactivation.
+[OPC UA Part 4, 6.7](https://reference.opcfoundation.org/specs/OPC-10000-4/6.7)
+
+A separate local check used asyncua 2.0.1, Python 3.15.2, and the scripted DA
+source on macOS arm64 at adapter revision
+`de800fd93af40a5c4a4a821706c0d087ac76fb93`. All four runs automatically
+reactivated the same session and recreated the subscription. A Read and a
+new change notification succeeded after each reconnect. Third-party automatic
+reactivation against a real DA source remains unverified.
+[asyncua release](https://github.com/FreeOpcUa/opcua-asyncio/releases/tag/v2.0.1)
 
 ### OPC UA subscription result
 

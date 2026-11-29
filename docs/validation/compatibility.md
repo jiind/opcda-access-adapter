@@ -1418,6 +1418,10 @@ Before the correction, both architectures left both groups live in
 `degraded` and `stopping` states until DA cleanup ran.
 [Windows regression before the correction](https://github.com/jiind/opcda-access-adapter/actions/runs/46269282336)
 
+The corrected revision passed the Windows regression and the full OPC
+Foundation DA 2.05a fixture on both architectures.
+[Windows tests](https://github.com/jiind/opcda-access-adapter/actions/runs/46269466388) · [Windows fixture](https://github.com/jiind/opcda-access-adapter/actions/runs/46269466383)
+
 ### COM reentry in setup and discovery
 
 The Windows regression callbacks grow the Go stack before accessing the

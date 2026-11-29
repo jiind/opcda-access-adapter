@@ -57,7 +57,10 @@ frontend scope. File execution does not merge environment settings. See [setup](
 
 A dedicated locked OS thread owns COM initialization, activation, interface
 pointers, groups, item handles, and cleanup. Frontend goroutines submit work
-through a bounded command queue.
+through a bounded command queue. Each live subscription has one release slot.
+The DA thread checks release requests between commands, so a full command
+queue cannot prevent teardown. Once requested, release continues if the
+caller stops waiting.
 
 DA 2.x Browse uses a mutable position, so each operation resets and traverses
 its path on that thread. Read and Write use registered handles. The bounded

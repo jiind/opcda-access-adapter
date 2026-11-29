@@ -49,6 +49,12 @@ type daThreadSession struct {
 	jitterState              uint64
 }
 
+type daSubscriptionRelease struct {
+	// Non-nil once cleanup is requested. The time is only used for timings.
+	requestedAt atomic.Pointer[time.Time]
+	finished    chan struct{}
+}
+
 type windowsRuntime struct {
 	config   Config
 	commands chan daThreadCommand
@@ -57,6 +63,11 @@ type windowsRuntime struct {
 	stopped  chan struct{}
 	stopOnce sync.Once
 	degraded atomic.Bool
+
+	// One release slot per live group keeps teardown independent of command
+	// queue capacity. Callers see only the Go-owned release state.
+	subscriptionReleases sync.Map // SubscriptionID -> *daSubscriptionRelease
+	releasesPending      atomic.Bool
 
 	statusMu sync.RWMutex
 	status   RuntimeStatus
@@ -132,7 +143,7 @@ func (r *windowsRuntime) runDAThread(started chan<- error) {
 	session := &daThreadSession{}
 	defer func() {
 		finishWatchdog := r.beginCOMWatchdog("OPC DA shutdown cleanup")
-		session.disconnect()
+		r.disconnect(session)
 		finishWatchdog()
 		r.updateStatus(func(status *RuntimeStatus) {
 			status.State = RuntimeStateStopped
@@ -187,7 +198,7 @@ func (r *windowsRuntime) connect(session *daThreadSession) error {
 	session.server = server
 	serverGroupHandle, itemMgt, err := addDAGroup(server)
 	if err != nil {
-		session.disconnect()
+		r.disconnect(session)
 		return err
 	}
 	session.serverGroupHandle = serverGroupHandle
@@ -195,14 +206,14 @@ func (r *windowsRuntime) connect(session *daThreadSession) error {
 	session.itemMgt = itemMgt
 	syncIO, err := querySyncIO(itemMgt)
 	if err != nil {
-		session.disconnect()
+		r.disconnect(session)
 		return err
 	}
 	session.syncIO = syncIO
 	subscribeSupported, subscribeErr := probeDataCallbackSupport(itemMgt)
 	switch {
 	case isConnectionLoss(subscribeErr):
-		session.disconnect()
+		r.disconnect(session)
 		return subscribeErr
 	case subscribeErr != nil:
 		session.subscribeCapability = "unavailable"
@@ -214,7 +225,7 @@ func (r *windowsRuntime) connect(session *daThreadSession) error {
 	browse, supported, browseErr := queryBrowseInterface(server)
 	switch {
 	case isConnectionLoss(browseErr):
-		session.disconnect()
+		r.disconnect(session)
 		return browseErr
 	case browseErr != nil:
 		session.browseCapability = "unavailable"
@@ -230,7 +241,7 @@ func (r *windowsRuntime) connect(session *daThreadSession) error {
 	properties, propertiesSupported, propertiesErr := queryPropertiesInterface(server)
 	switch {
 	case isConnectionLoss(propertiesErr):
-		session.disconnect()
+		r.disconnect(session)
 		return propertiesErr
 	case propertiesErr != nil:
 		session.propertiesCapability = "unavailable"
@@ -277,7 +288,7 @@ func (r *windowsRuntime) tryConnect(session *daThreadSession, reconnect bool) {
 	}
 	if err != nil {
 		r.recordSourceFailure("OPC DA connect", err)
-		session.disconnect()
+		r.disconnect(session)
 		r.scheduleReconnect(session)
 		return
 	}
@@ -328,11 +339,13 @@ func (session *daThreadSession) waitDuration(now time.Time, degraded bool) time.
 	return session.reconnectAt.Sub(now)
 }
 
-func (session *daThreadSession) disconnect() {
-	session.invalidateSubscriptions(NewAdapterError(
-		CodeSubscriptionInvalidated,
-		"OPC DA subscription was invalidated by source disconnect; explicit resubscribe is required",
-	))
+func (r *windowsRuntime) disconnect(session *daThreadSession) {
+	for _, subscription := range session.subscriptions {
+		r.releaseSubscription(session, subscription, NewAdapterError(
+			CodeSubscriptionInvalidated,
+			"OPC DA subscription was invalidated by source disconnect; explicit resubscribe is required",
+		))
+	}
 	if session.browse != nil {
 		session.browse.release()
 		session.browse = nil
@@ -368,14 +381,14 @@ func (session *daThreadSession) disconnect() {
 	session.generation = 0
 }
 
-// invalidateSubscriptions releases every DA group and advise cookie of the
-// ending connection generation. Pending values are dropped rather than
-// delivered, and no subscription is re-created implicitly on reconnect.
-func (session *daThreadSession) invalidateSubscriptions(err error) {
-	for id, subscription := range session.subscriptions {
-		subscription.teardown(session.server, err)
-		delete(session.subscriptions, id)
-	}
+// releaseSubscription runs on the DA thread and completes any caller's wait
+// after the group's COM resources and its subscription slot are released.
+func (r *windowsRuntime) releaseSubscription(session *daThreadSession, subscription *daSubscription, err error) {
+	delete(session.subscriptions, subscription.id)
+	r.subscriptionReleases.Delete(subscription.id)
+	subscription.teardown(session.server, err)
+	r.updateSubscriptionCount(len(session.subscriptions))
+	close(subscription.release.finished)
 }
 
 func (r *windowsRuntime) processReadyCommands(session *daThreadSession) bool {
@@ -389,6 +402,11 @@ func (r *windowsRuntime) processReadyCommands(session *daThreadSession) bool {
 				return true
 			}
 		}
+		if r.releasesPending.Load() {
+			r.releasesPending.Store(false)
+			r.processSubscriptionReleases(session)
+			continue
+		}
 		select {
 		case <-r.stop:
 			r.setState(RuntimeStateStopping)
@@ -396,22 +414,7 @@ func (r *windowsRuntime) processReadyCommands(session *daThreadSession) bool {
 		case command := <-r.commands:
 			r.updateQueueDepth()
 			if command.context.Err() == nil {
-				dequeued := time.Now()
-				finishWatchdog := r.beginCOMWatchdog(command.name)
-				startedCall := time.Now()
-				command.run(session)
-				finishedCall := time.Now()
-				finishWatchdog()
-				if r.timings != nil {
-					// The watchdog brackets the call on both sides, so the
-					// dispatch figure is this thread's own overhead per
-					// command and not part of the vendor's.
-					r.timings.record(
-						dequeued.Sub(command.enqueued),
-						finishedCall.Sub(startedCall),
-						time.Since(finishedCall)+startedCall.Sub(dequeued),
-					)
-				}
+				r.runCommand(session, command)
 			} else if command.skipped != nil {
 				command.skipped()
 			}
@@ -419,6 +422,44 @@ func (r *windowsRuntime) processReadyCommands(session *daThreadSession) bool {
 			r.updateQueueDepth()
 			return true
 		}
+	}
+}
+
+func (r *windowsRuntime) processSubscriptionReleases(session *daThreadSession) {
+	for _, subscription := range session.subscriptions {
+		requestedAt := subscription.release.requestedAt.Load()
+		if requestedAt == nil {
+			continue
+		}
+		r.runCommand(session, daThreadCommand{
+			name:     "Unsubscribe",
+			enqueued: *requestedAt,
+			run: func(session *daThreadSession) {
+				r.releaseSubscription(session, subscription, NewAdapterError(
+					CodeSubscriptionInvalidated, "OPC DA subscription was removed by an explicit unsubscribe",
+				))
+			},
+		})
+		if r.degraded.Load() {
+			return
+		}
+	}
+}
+
+func (r *windowsRuntime) runCommand(session *daThreadSession, command daThreadCommand) {
+	dequeued := time.Now()
+	finishWatchdog := r.beginCOMWatchdog(command.name)
+	startedCall := time.Now()
+	command.run(session)
+	finishedCall := time.Now()
+	finishWatchdog()
+	if r.timings != nil {
+		// Dispatch measures this thread's overhead outside the vendor's call.
+		r.timings.record(
+			dequeued.Sub(command.enqueued),
+			finishedCall.Sub(startedCall),
+			time.Since(finishedCall)+startedCall.Sub(dequeued),
+		)
 	}
 }
 
@@ -668,63 +709,60 @@ func (r *windowsRuntime) Subscribe(ctx context.Context, request SubscribeRequest
 // handoffSubscription runs on the DA thread. The unbuffered send transfers
 // ownership to a receiving caller, and cancellation releases an unclaimed group.
 func (r *windowsRuntime) handoffSubscription(ctx context.Context, session *daThreadSession, subscription *daSubscription, accepted chan<- *daSubscription) {
-	if ctx.Err() == nil {
-		session.subscriptions[subscription.id] = subscription
-		r.updateSubscriptionCount(len(session.subscriptions))
-		select {
-		case accepted <- subscription:
-			return
-		case <-ctx.Done():
-		}
-		delete(session.subscriptions, subscription.id)
+	if ctx.Err() != nil {
+		subscription.teardown(session.server, abandonedSubscriptionError())
+		return
 	}
-	subscription.teardown(session.server, NewAdapterError(CodeSubscriptionInvalidated,
-		"OPC DA subscription was removed because Subscribe ended before delivery"))
+	subscription.release.finished = make(chan struct{})
+	r.subscriptionReleases.Store(subscription.id, &subscription.release)
+	session.subscriptions[subscription.id] = subscription
 	r.updateSubscriptionCount(len(session.subscriptions))
+	select {
+	case accepted <- subscription:
+	case <-ctx.Done():
+		r.releaseSubscription(session, subscription, abandonedSubscriptionError())
+	}
+}
+
+func abandonedSubscriptionError() error {
+	return NewAdapterError(CodeSubscriptionInvalidated,
+		"OPC DA subscription was removed because Subscribe ended before delivery")
 }
 
 func (r *windowsRuntime) Unsubscribe(ctx context.Context, id SubscriptionID) error {
 	if id == "" {
 		return NewAdapterError(CodeInvalidRequest, "subscriptionId must not be empty")
 	}
-	responses := make(chan error, 1)
-	command := daThreadCommand{
-		context: ctx,
-		name:    "Unsubscribe",
-		skipped: func() {
-			responses <- &AdapterError{Code: CodeRuntimeDeadline, Message: "Unsubscribe deadline exceeded", Cause: ctx.Err()}
-		},
-		run: func(session *daThreadSession) {
-			if session.subscriptions == nil {
-				responses <- NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is not connected")
-				return
-			}
-			subscription, ok := session.subscriptions[id]
-			if !ok {
-				responses <- NewAdapterError(CodeSubscriptionNotFound, "subscription is not known to this connection generation")
-				return
-			}
-			delete(session.subscriptions, id)
-			subscription.teardown(session.server, NewAdapterError(
-				CodeSubscriptionInvalidated,
-				"OPC DA subscription was removed by an explicit unsubscribe",
-			))
-			r.updateSubscriptionCount(len(session.subscriptions))
-			responses <- nil
-		},
-	}
-	if err := r.enqueue(ctx, command); err != nil {
+	if err := r.requireConnected(); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return &AdapterError{Code: CodeRuntimeDeadline, Message: "Unsubscribe deadline exceeded", Cause: err}
+	}
+	slot, ok := r.subscriptionReleases.Load(id)
+	if !ok {
+		return NewAdapterError(CodeSubscriptionNotFound, "subscription is not known to this connection generation")
+	}
+	release := slot.(*daSubscriptionRelease)
+	var requestedAt time.Time
+	if r.timings != nil {
+		requestedAt = time.Now()
+	}
+	if release.requestedAt.CompareAndSwap(nil, &requestedAt) {
+		r.releasesPending.Store(true)
+		if err := r.signalWork("Unsubscribe"); err != nil {
+			return err
+		}
+	}
+
+	// Caller cancellation ends the wait. The DA thread still owns teardown.
 	select {
-	case err := <-responses:
-		return err
-	case <-r.stopped:
-		return NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime stopped before Unsubscribe completed")
+	case <-release.finished:
+		return nil
 	case <-ctx.Done():
 		select {
-		case err := <-responses:
-			return err
+		case <-release.finished:
+			return nil
 		default:
 			return &AdapterError{Code: CodeRuntimeDeadline, Message: "Unsubscribe deadline exceeded", Cause: ctx.Err()}
 		}
@@ -751,7 +789,7 @@ func (r *windowsRuntime) Shutdown(ctx context.Context) error {
 	}
 }
 
-func (r *windowsRuntime) enqueue(ctx context.Context, command daThreadCommand) error {
+func (r *windowsRuntime) requireConnected() error {
 	if r.degraded.Load() {
 		return NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is degraded; process restart is required")
 	}
@@ -760,6 +798,13 @@ func (r *windowsRuntime) enqueue(ctx context.Context, command daThreadCommand) e
 	r.statusMu.RUnlock()
 	if state != RuntimeStateConnected {
 		return NewAdapterError(CodeRuntimeUnavailable, "OPC DA runtime is not connected")
+	}
+	return nil
+}
+
+func (r *windowsRuntime) enqueue(ctx context.Context, command daThreadCommand) error {
+	if err := r.requireConnected(); err != nil {
+		return err
 	}
 	select {
 	case <-ctx.Done():
@@ -772,18 +817,22 @@ func (r *windowsRuntime) enqueue(ctx context.Context, command daThreadCommand) e
 	select {
 	case r.commands <- command:
 		r.updateQueueDepth()
-		if err := r.wake.signal(); err != nil {
-			r.markDegraded("failed to wake the DA thread; process restart is required")
-			return &AdapterError{
-				Code:    CodeRuntimeUnavailable,
-				Message: command.name + " queue wake failed; source outcome may be unknown and process restart is required",
-				Cause:   err,
-			}
-		}
-		return nil
+		return r.signalWork(command.name)
 	default:
 		return NewAdapterError(CodeQueueFull, "DA command queue is full")
 	}
+}
+
+func (r *windowsRuntime) signalWork(operation string) error {
+	if err := r.wake.signal(); err != nil {
+		r.markDegraded("failed to wake the DA thread; process restart is required")
+		return &AdapterError{
+			Code:    CodeRuntimeUnavailable,
+			Message: operation + " queue wake failed; source outcome may be unknown and process restart is required",
+			Cause:   err,
+		}
+	}
+	return nil
 }
 
 func (r *windowsRuntime) handleOperationFailure(session *daThreadSession, err error) {
@@ -791,7 +840,7 @@ func (r *windowsRuntime) handleOperationFailure(session *daThreadSession, err er
 		return
 	}
 	r.recordSourceFailure("OPC DA operation", err)
-	session.disconnect()
+	r.disconnect(session)
 	r.scheduleReconnect(session)
 }
 
